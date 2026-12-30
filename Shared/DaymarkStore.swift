@@ -60,18 +60,26 @@ enum DaymarkStore {
     static let groupID = Bundle.main.object(forInfoDictionaryKey: "DaymarkAppGroup") as? String
         ?? "group.com.daymark.app"
 
-    static var hasSharedContainer: Bool {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil
+    private static var groupURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)
     }
+
+    static var hasSharedContainer: Bool { groupURL != nil }
 
     static func makeContainer() throws -> ModelContainer {
         let schema = Schema([CountdownEvent.self, MemoryEntry.self])
+        // A newly provisioned App Group may contain only the top-level
+        // directory. The widget can be the first process to open the store.
+        let group = groupURL
+        let support = group?.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+            ?? URL.applicationSupportDirectory
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // App-only builds can be signed without the App Group. Never silently
         // replace an existing shared database if reading it fails.
         let configuration = ModelConfiguration(
             "Daymark",
             schema: schema,
-            groupContainer: hasSharedContainer ? .identifier(groupID) : .none,
+            groupContainer: group != nil ? .identifier(groupID) : .none,
             cloudKitDatabase: .none
         )
         return try ModelContainer(for: schema, configurations: [configuration])

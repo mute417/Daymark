@@ -41,6 +41,7 @@ struct FloatingDock: View {
         .frame(maxWidth: 460)
         .frame(height: 64)
         .background(.ultraThinMaterial, in: Capsule())
+        .background(Color(uiColor: .systemBackground).opacity(0.58), in: Capsule())
         .overlay(Capsule().strokeBorder(.primary.opacity(0.14), lineWidth: 1))
         .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
         .padding(.horizontal, 16)

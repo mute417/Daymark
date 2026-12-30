@@ -64,15 +64,22 @@ struct CountdownCard: View {
                     .background(.ultraThinMaterial, in: Capsule())
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: format == .bar ? 140 : format.minHeight)
+            .frame(maxWidth: .infinity, minHeight: format == .bar ? 140 : format.minHeight,
+                   maxHeight: format == .tile ? .infinity : nil)
             .background {
-                ZStack {
-                    LinearGradient(colors: [Color(hex: "C75763"), Color(hex: "362236"), Color(hex: "201C2B")],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Circle().fill(.red.opacity(0.4)).offset(x: -42, y: -52)
-                    Circle().fill(.black.opacity(0.6)).offset(x: 105, y: 16)
+                GeometryReader { proxy in
+                    let width = proxy.size.width
+                    ZStack {
+                        LinearGradient(colors: [Color(hex: "C8676F"), Color(hex: "622D42"), Color(hex: "281B2B")],
+                                       startPoint: .top, endPoint: .bottom)
+                        RadialGradient(colors: [Color(hex: "D4434A").opacity(0.8), .clear],
+                                       center: UnitPoint(x: 0.28, y: 0.29),
+                                       startRadius: 0, endRadius: width * 0.44)
+                        RadialGradient(colors: [.black.opacity(0.7), .clear],
+                                       center: UnitPoint(x: 0.8, y: 0.38),
+                                       startRadius: 0, endRadius: width * 0.33)
+                    }
                 }
-                .blur(radius: 19, opaque: true)
             }
             .clipShape(shape)
             .foregroundStyle(.white)
@@ -128,7 +135,8 @@ struct CountdownCard: View {
             }
         }
         .padding(format == .tile ? 15 : 18)
-        .frame(maxWidth: .infinity, minHeight: format.minHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: format.minHeight,
+               maxHeight: format == .tile ? .infinity : nil, alignment: .leading)
         .foregroundStyle(.white)
         .background {
             Button { action(.open) } label: {

@@ -11,9 +11,9 @@ Daymark is a SwiftUI countdown and anniversary app for **iPhone and iPad running
 1. Open [Daymark iOS in Actions](https://github.com/mute417/Daymark/actions/workflows/ios.yml). Pushes and pull requests start the workflow automatically. To build again, choose **Run workflow** on `main`.
 2. Open the run and scroll to **Artifacts**. Download **Daymark-unsigned-ipa-xcode27** for the newest widget family or **Daymark-unsigned-ipa** for the Xcode 26 build. Unzip either file to get `Daymark-unsigned.ipa`. Both target iOS 17 and later.
 3. Both packages require signing before installation. Choose **Daymark-unsigned.ipa** for the app and widget. Choose **Daymark-app-only-unsigned.ipa** if your signing setup only supports the main app. A physical device needs valid identifiers and provisioning profiles for the capabilities you use.
-4. Download **Daymark-test-results** for simulator screenshots and Xcode result bundles. On failures, **build-logs** contains the diagnostics.
+4. Download **Daymark-screenshots** to see the simulator screens, or **Daymark-test-results** for Xcode result bundles. On failures, **build-logs** contains the diagnostics. Each device has its own artifact suffix.
 
-The workflow builds on two standard macOS runners. It checks the device binaries, both supported device families, minimum OS, launch screen and widget before uploading each IPA. It then runs simulator tests, preferring iPhone SE, iPhone 17 Pro Max, iPad mini, iPhone Duo and iPad Pro when available. An IPA can be present even if a later simulator check fails. A green workflow indicates that all steps passed. No signing keys or Apple account credentials are required by the workflow.
+The workflow uses standard macOS runners. It checks the device binaries, both supported device families, minimum OS, launch screen and widget before uploading each IPA. Separate jobs test iPhone SE, iPhone 17 Pro Max, iPad mini, iPhone Duo and iPad Pro when available. The SE job prefers an older supported runtime. An IPA can be present even if a later simulator check fails. A green workflow indicates that all steps passed. No signing keys or Apple account credentials are required by the workflow.
 
 ## Open in Xcode
 

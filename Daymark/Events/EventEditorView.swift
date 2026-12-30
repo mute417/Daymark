@@ -349,6 +349,7 @@ private struct EditorTextField: View {
             TextField(label, text: $text, prompt: Text(prompt))
                 .multilineTextAlignment(stacked ? .leading : .trailing)
                 .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
                 .frame(minWidth: 82)
         }
     }

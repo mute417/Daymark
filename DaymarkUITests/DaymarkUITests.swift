@@ -69,6 +69,27 @@ final class DaymarkUITests: XCTestCase {
             return app.buttons.matching(predicate).firstMatch
         }
 
+        func enter(_ title: String, in field: XCUIElement) {
+            let complete = NSPredicate(format: "value == %@", title)
+            field.tap()
+            field.typeText(title)
+            // A newly launched simulator's keyboard can briefly drop input.
+            // Never submit until the text field actually contains the title.
+            for _ in 0..<2 {
+                let expectation = XCTNSPredicateExpectation(predicate: complete, object: field)
+                if XCTWaiter.wait(for: [expectation], timeout: 5) == .completed { return }
+                let current = field.value as? String ?? ""
+                field.tap()
+                if title.hasPrefix(current) {
+                    field.typeText(String(title.dropFirst(current.count)))
+                } else {
+                    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+                    field.typeText(title)
+                }
+            }
+            XCTAssertEqual(field.value as? String, title)
+        }
+
         let addButton = app.buttons["dock.add"].firstMatch
         let trip = "Japan Autumn Trip"
         require(addButton)
@@ -81,8 +102,7 @@ final class DaymarkUITests: XCTestCase {
             let field = app.textFields["editor.title"].firstMatch
             require(field)
             if title == trip { capture("02 New countdown") }
-            field.tap()
-            field.typeText(title)
+            enter(title, in: field)
             let save = app.buttons["editor.save"].firstMatch
             require(save)
             XCTAssertTrue(save.isEnabled)
@@ -93,9 +113,12 @@ final class DaymarkUITests: XCTestCase {
 
         for layout in ["Collage", "Grid"] {
             app.buttons["timeline.layout"].firstMatch.tap()
-            // A menu item may be exposed as a button or a menu item across OS releases.
+            // The system picker labels the grid action "Large Grid" on iOS 27.
+            // The resulting selection is still validated against the app's layout.
             let option = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label == %@", layout)).firstMatch
+                .matching(NSPredicate(format: "identifier == %@ OR label == %@ OR label == %@",
+                                      "layout.\(layout)", layout, layout == "Grid" ? "Large Grid" : layout))
+                .firstMatch
             if !option.waitForExistence(timeout: 2), app.buttons["Layout"].exists {
                 app.buttons["Layout"].tap()
             }

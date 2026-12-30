@@ -20,11 +20,30 @@ jobs:
       matrix:
         include:
           - runner: macos-15-intel
-            label: iPhone SE, 17 Pro Max and iPad mini
+            label: Xcode 26 release and iPhone 17 Pro Max
+            family: iPhone
+            package: true
             suffix: ""
           - runner: xcode-27
-            label: iPhone Duo and iPad Pro
+            label: Xcode 27 release and iPhone Duo
+            family: iPhone
+            package: true
             suffix: -xcode27
+          - runner: macos-15
+            label: iPad mini
+            family: iPad
+            package: false
+            suffix: -ipad-mini
+          - runner: xcode-27
+            label: iPad Pro
+            family: iPad
+            package: false
+            suffix: -ipad-pro
+          - runner: macos-15
+            label: iPhone SE
+            family: iPhoneSE
+            package: false
+            suffix: -iphone-se
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -40,7 +59,7 @@ jobs:
           mkdir -p build/logs
           if [[ "${{ matrix.runner }}" = "xcode-27" && -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
             echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
-          elif [[ "${{ matrix.runner }}" = "macos-15-intel" && -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
+          elif [[ "${{ matrix.runner }}" = macos-15* && -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
             echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
           fi
           # The release archive includes both Apple silicon and Intel binaries.
@@ -52,9 +71,11 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Build and package Daymark
+        if: matrix.package
         run: bash Scripts/ci.sh build 2>&1 | tee build/logs/daymark.log
 
       - name: Upload unsigned IPA
+        if: matrix.package
         uses: actions/upload-artifact@v7
         with:
           name: Daymark-unsigned-ipa${{ matrix.suffix }}
@@ -64,10 +85,21 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - name: Run unit and interface tests on iPhone and iPad
+      - name: Run unit and interface tests
+        env:
+          DAYMARK_DESTINATION: ${{ matrix.family }}
         run: bash Scripts/ci.sh test 2>&1 | tee build/logs/tests.log
 
-      - name: Upload Xcode test results and screenshots
+      - name: Upload simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Daymark-screenshots${{ matrix.suffix }}
+          path: build/screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Xcode test results
         if: always()
         uses: actions/upload-artifact@v7
         with:

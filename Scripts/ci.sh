@@ -34,7 +34,7 @@ results=$(mktemp -d "$out/test-results/run.XXXXXX")
 xcrun simctl list devices available --json > "$out/logs/simulators.json"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
 python3 - "$sdk" "$out/logs/simulators.json" > "$out/logs/selected.tsv" <<'PY'
-import json, re, sys
+import json, os, re, sys
 
 sdk = tuple(map(int, sys.argv[1].split(".")[:2]))
 with open(sys.argv[2]) as stream:
@@ -45,6 +45,11 @@ destinations = (
     if sdk >= (27, 0) else
     [("iPhone", "iPhone 17 Pro Max"), ("iPad", "iPad mini"), ("iPhoneSE", "iPhone SE")]
 )
+requested = os.environ.get("DAYMARK_DESTINATION")
+if requested:
+    destinations = [pair for pair in destinations if pair[0] == requested]
+    if not destinations:
+        sys.exit(f"Unsupported destination {requested} on iOS SDK {sys.argv[1]}")
 used = set()
 for family, preferred in destinations:
     choices = []
@@ -62,11 +67,12 @@ for family, preferred in destinations:
             if name.startswith(preferred) or name.startswith(family):
                 choices.append((name.startswith(preferred), version, name, model["udid"]))
     if not choices:
-        if family == "iPhoneSE":
+        if family == "iPhoneSE" and not requested:
             print("iPhone SE is unavailable on this runner.", file=sys.stderr)
             continue
         sys.exit(f"No available {family} simulator for iOS 17 through {sys.argv[1]}")
-    _, (major, minor), name, udid = max(choices)
+    # Test a supported older runtime, when available, on the smallest phone.
+    _, (major, minor), name, udid = (min if family == "iPhoneSE" else max)(choices)
     used.add(udid)
     print(family, udid, f"{name} (iOS {major}.{minor})", sep="\t")
 PY
@@ -78,12 +84,18 @@ while IFS=$'\t' read -r family udid description; do
     bundle="$results/$family.xcresult"
     if ! xcodebuild "${project[@]}" -configuration Debug \
         -destination "platform=iOS Simulator,id=$udid" -destination-timeout 180 \
-        -parallel-testing-enabled NO -resultBundlePath "$bundle" test </dev/null; then
+        -parallel-testing-enabled NO -collect-test-diagnostics never \
+        -testLanguage en -testRegion US -resultBundlePath "$bundle" test </dev/null; then
         failed=1
     fi
     if [[ -d "$bundle" ]]; then
-        xcrun xcresulttool export attachments --path "$bundle" --output-path "$results/$family-attachments" \
-            || echo "Open $family.xcresult in Xcode to view attachments."
+        attachments="$out/attachments/$(basename "$results")/$family"
+        mkdir -p "$attachments"
+        if xcrun xcresulttool export attachments --path "$bundle" --output-path "$attachments"; then
+            python3 Scripts/screenshots.py "$attachments" "$out/screenshots"
+        else
+            echo "Open $family.xcresult in Xcode to view attachments."
+        fi
     fi
     if [[ "${GITHUB_ACTIONS:-}" == true ]]; then xcrun simctl shutdown "$udid" || true; fi
 done < "$out/logs/selected.tsv"

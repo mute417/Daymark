@@ -43,7 +43,23 @@ struct DaymarkRoot: View {
     @State private var afterSave: EditorRequest?
     @State private var preparingShare = false
 
-    private var split: Bool { widthClass == .regular }
+    private var split: Bool {
+        widthClass == .regular && (tab == .home || tab == .calendar) && !events.isEmpty
+    }
+
+    // Show a useful starting detail on a large display without pushing an
+    // unsolicited detail screen when the window shrinks to one column.
+    private var detailID: UUID? {
+        guard split else { return nil }
+        if let selectedID { return selectedID }
+        let archive = tab == .home && memories
+        let candidates = events.filter { $0.isArchived == archive && !$0.isPrivate }
+        if archive {
+            return candidates.max { ($0.archivedDate ?? $0.targetDate) < ($1.archivedDate ?? $1.targetDate) }?.id
+        }
+        if tab == .home, let hero = candidates.first(where: { $0.isPinned }) { return hero.id }
+        return DaymarkStore.publicAgenda(candidates, at: Date()).first?.id ?? candidates.last?.id
+    }
 
     var body: some View {
         navigation
@@ -113,8 +129,8 @@ struct DaymarkRoot: View {
                     .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 560)
             } detail: {
                 NavigationStack {
-                    if let selectedID {
-                        detail(selectedID)
+                    if let detailID {
+                        detail(detailID)
                     } else {
                         ContentUnavailableView("Choose a countdown", systemImage: "rectangle.stack",
                                                description: Text("Open a card to see its time, location and memories."))
@@ -136,7 +152,7 @@ struct DaymarkRoot: View {
     @ViewBuilder private var section: some View {
         switch tab {
         case .home:
-            HomeTimeline(events: events, unlockedIDs: unlockedIDs, memories: Binding(
+            HomeTimeline(events: events, unlockedIDs: unlockedIDs, highlightedID: detailID, memories: Binding(
                 get: { memories }, set: { showingArchive in
                     memories = showingArchive
                     selectedID = nil
@@ -147,7 +163,7 @@ struct DaymarkRoot: View {
         case .imports:
             ImportHubView(unlockedIDs: unlockedIDs) { editor = EditorRequest($0, isNew: true) }
         case .settings:
-            SettingsView(events: events, split: split, lock: {
+            SettingsView(events: events, split: widthClass == .regular, lock: {
                 lock()
                 notice = Notice(title: "Private events locked", body: "Unlock each private countdown to view it again.")
             }, test: { test(nil) }, alertsEnabled: $alertsEnabled)

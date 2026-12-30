@@ -15,6 +15,7 @@ private enum TimelineLayout: String, CaseIterable {
 struct HomeTimeline: View {
     let events: [CountdownEvent]
     let unlockedIDs: Set<UUID>
+    let highlightedID: UUID?
     @Binding var memories: Bool
     let add: () -> Void
     let action: (CountdownEvent, EventAction) -> Void
@@ -34,7 +35,9 @@ struct HomeTimeline: View {
                     Menu {
                         Picker("Layout", selection: $layout) {
                             ForEach(TimelineLayout.allCases, id: \.self) { item in
-                                Label(item.rawValue, systemImage: item.icon).tag(item)
+                                Label(item.rawValue, systemImage: item.icon)
+                                    .accessibilityIdentifier("layout.\(item.rawValue)")
+                                    .tag(item)
                             }
                         }
                     } label: {
@@ -46,13 +49,15 @@ struct HomeTimeline: View {
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                         .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.primary.opacity(0.8))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(.thinMaterial, in: Capsule())
                         .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
                         .frame(minHeight: 44)
                     }
+                    .buttonStyle(.plain)
+                    .tint(.primary)
                     .accessibilityLabel("Layout, \(layout.rawValue)")
                     .accessibilityIdentifier("timeline.layout")
                 }
@@ -82,10 +87,13 @@ struct HomeTimeline: View {
                                 if layout == .collage, let featured = items.first {
                                     card(featured, .hero, at: tick.date)
                                 }
-                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16),
-                                                    GridItem(.flexible())], spacing: 16) {
-                                    ForEach(items.dropFirst(layout == .collage ? 1 : 0)) { item in
-                                        card(item, .tile, at: tick.date)
+                                let tiles = Array(items.dropFirst(layout == .collage ? 1 : 0))
+                                ForEach(0..<((tiles.count + 1) / 2), id: \.self) { row in
+                                    TileRow {
+                                        card(tiles[2 * row], .tile, at: tick.date)
+                                        if 2 * row + 1 < tiles.count {
+                                            card(tiles[2 * row + 1], .tile, at: tick.date)
+                                        }
                                     }
                                 }
                             }
@@ -151,6 +159,35 @@ struct HomeTimeline: View {
         CountdownCard(event: event, now: date, format: format,
                       locked: event.isPrivate && !unlockedIDs.contains(event.id)) {
             action(event, $0)
+        }
+        .overlay {
+            if event.id == highlightedID {
+                RoundedRectangle(cornerRadius: format.radius, style: .continuous)
+                    .strokeBorder(.white.opacity(0.74), lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// Measure each pair at equal widths and let its taller card determine row
+/// height. An unpaired last card still occupies exactly one column.
+private struct TileRow: Layout {
+    private let gap: CGFloat = 16
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? (subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0) * 2 + gap
+        let cell = ProposedViewSize(width: max(0, width - gap) / 2, height: nil)
+        let height = subviews.map { $0.sizeThatFits(cell).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = max(0, bounds.width - gap) / 2
+        for (column, view) in subviews.enumerated() {
+            let x = bounds.minX + CGFloat(column) * (width + gap)
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: width, height: bounds.height))
         }
     }
 }
