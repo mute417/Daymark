@@ -8,7 +8,6 @@ mode=${1:-all}
 case "$mode" in all|build|test) ;; *) echo "Usage: bash Scripts/ci.sh [build|test|all]" >&2; exit 2 ;; esac
 
 xcodebuild -version
-xcodegen version
 xcodegen generate --spec project.yml
 project=(-project Daymark.xcodeproj -scheme Daymark -derivedDataPath "$out/DerivedData")
 

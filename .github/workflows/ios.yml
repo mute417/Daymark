@@ -8,6 +8,10 @@ name: Daymark iOS
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ios:
     name: Test iPhone and iPad, build unsigned IPA
@@ -27,9 +31,13 @@ jobs:
           if [[ -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
             echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
           fi
-          if ! command -v xcodegen >/dev/null; then
-            brew install xcodegen 2>&1 | tee build/logs/install.log
-          fi
+          # The release archive includes both Apple silicon and Intel binaries.
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Build and package Daymark
         run: bash Scripts/ci.sh build 2>&1 | tee build/logs/daymark.log
