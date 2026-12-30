@@ -9,13 +9,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: daymark-ios-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   ios:
-    name: Test iPhone and iPad, build unsigned IPA
-    runs-on: macos-15-intel
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            label: iPhone SE, 17 Pro Max and iPad mini
+            suffix: ""
+          - runner: xcode-27
+            label: iPhone Duo and iPad Pro
+            suffix: -xcode27
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
       run:
@@ -28,7 +38,9 @@ jobs:
       - name: Prepare Xcode and XcodeGen
         run: |
           mkdir -p build/logs
-          if [[ -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
+          if [[ "${{ matrix.runner }}" = "xcode-27" && -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
+          elif [[ "${{ matrix.runner }}" = "macos-15-intel" && -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
             echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
           fi
           # The release archive includes both Apple silicon and Intel binaries.
@@ -45,8 +57,10 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v7
         with:
-          name: Daymark-unsigned-ipa
-          path: build/Daymark-unsigned.ipa
+          name: Daymark-unsigned-ipa${{ matrix.suffix }}
+          path: |
+            build/Daymark-unsigned.ipa
+            build/Daymark-app-only-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
 
@@ -57,7 +71,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Daymark-test-results
+          name: Daymark-test-results${{ matrix.suffix }}
           path: build/test-results/
           if-no-files-found: ignore
           retention-days: 14
@@ -66,7 +80,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: build-logs
+          name: build-logs${{ matrix.suffix }}
           path: build/logs/
           if-no-files-found: warn
           retention-days: 14

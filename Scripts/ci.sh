@@ -23,7 +23,7 @@ if [[ "$mode" != test ]]; then
     mkdir "$stage/Payload"
     ditto "$app" "$stage/Payload/Daymark.app"
     ditto -c -k --norsrc --keepParent "$stage/Payload" "$out/Daymark-unsigned.ipa"
-    unzip -tq "$out/Daymark-unsigned.ipa"
+    python3 Scripts/verify_ipa.py "$out/Daymark-unsigned.ipa" --app-only "$out/Daymark-app-only-unsigned.ipa"
     echo "Packaged $out/Daymark-unsigned.ipa"
 fi
 if [[ "$mode" == build ]]; then exit 0; fi
@@ -40,7 +40,13 @@ sdk = tuple(map(int, sys.argv[1].split(".")[:2]))
 with open(sys.argv[2]) as stream:
     devices = json.load(stream)["devices"]
 
-for family, preferred in [("iPhone", "iPhone 17 Pro Max"), ("iPad", "iPad mini")]:
+destinations = (
+    [("iPhone", "iPhone Duo"), ("iPad", "iPad Pro 13-inch")]
+    if sdk >= (27, 0) else
+    [("iPhone", "iPhone 17 Pro Max"), ("iPad", "iPad mini"), ("iPhoneSE", "iPhone SE")]
+)
+used = set()
+for family, preferred in destinations:
     choices = []
     for runtime, models in devices.items():
         match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
@@ -51,11 +57,17 @@ for family, preferred in [("iPhone", "iPhone 17 Pro Max"), ("iPad", "iPad mini")
             continue
         for model in models:
             name = model["name"]
-            if name.startswith(family) and model.get("isAvailable", True):
-                choices.append((version, name.startswith(preferred), name, model["udid"]))
+            if not model.get("isAvailable", True) or model["udid"] in used:
+                continue
+            if name.startswith(preferred) or name.startswith(family):
+                choices.append((name.startswith(preferred), version, name, model["udid"]))
     if not choices:
+        if family == "iPhoneSE":
+            print("iPhone SE is unavailable on this runner.", file=sys.stderr)
+            continue
         sys.exit(f"No available {family} simulator for iOS 17 through {sys.argv[1]}")
-    (major, minor), _, name, udid = max(choices)
+    _, (major, minor), name, udid = max(choices)
+    used.add(udid)
     print(family, udid, f"{name} (iOS {major}.{minor})", sep="\t")
 PY
 
@@ -73,5 +85,6 @@ while IFS=$'\t' read -r family udid description; do
         xcrun xcresulttool export attachments --path "$bundle" --output-path "$results/$family-attachments" \
             || echo "Open $family.xcresult in Xcode to view attachments."
     fi
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then xcrun simctl shutdown "$udid" || true; fi
 done < "$out/logs/selected.tsv"
 if [[ "$failed" != 0 ]]; then exit 1; fi

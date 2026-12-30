@@ -9,3 +9,13 @@ build/
 *.xcresult
 *.zip
 __pycache__/
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.xcuserstate
+*.keychain-db
+.env
+.env.*
+Signing.local.xcconfig

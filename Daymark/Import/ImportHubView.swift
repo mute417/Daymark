@@ -46,6 +46,10 @@ struct ImportHubView: View {
                     }
                 }
                 group("Try an example") {
+                    row("Japan Autumn Trip", "photo", .pink) {
+                        onDraft(ExampleCountdown.japanTrip())
+                    }
+                    Divider()
                     row("Flight MH70 to Tokyo", "airplane", .pink) {
                         let date = Calendar.current.date(byAdding: .day, value: 42, to: .now) ?? .now
                         let draft = CountdownEvent(title: "Flight MH70 to Tokyo", targetDate: date)

@@ -17,9 +17,7 @@ struct DaymarkApp: App {
         storage = Result {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-daymarkUITest") {
-                UserDefaults.standard.set("Bar", forKey: "daymark.layout")
-                let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
-                return try ModelContainer(for: CountdownEvent.self, MemoryEntry.self, configurations: config)
+                return try PreviewStore.make()
             }
             #endif
             return try DaymarkStore.makeContainer()

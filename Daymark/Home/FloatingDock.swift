@@ -64,5 +64,6 @@ struct FloatingDock: View {
             .contentShape(Capsule())
         }
         .accessibilityAddTraits(selected == item ? .isSelected : [])
+        .accessibilityIdentifier("dock.\(item.rawValue.lowercased())")
     }
 }

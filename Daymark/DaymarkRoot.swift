@@ -91,9 +91,6 @@ struct DaymarkRoot: View {
                 if current == .active { activate() }
             }
             .onChange(of: alertsEnabled) { _, enabled in refresh(requestPermission: enabled) }
-            .onChange(of: memories) { _, _ in
-                if split { selectedID = nil }
-            }
             .onReceive(NotificationCenter.default.publisher(for: .daymarkEventsChanged)) { _ in
                 refresh(requestPermission: true)
             }
@@ -139,7 +136,11 @@ struct DaymarkRoot: View {
     @ViewBuilder private var section: some View {
         switch tab {
         case .home:
-            HomeTimeline(events: events, unlockedIDs: unlockedIDs, memories: $memories,
+            HomeTimeline(events: events, unlockedIDs: unlockedIDs, memories: Binding(
+                get: { memories }, set: { showingArchive in
+                    memories = showingArchive
+                    selectedID = nil
+                }),
                          add: add, action: handle)
         case .calendar:
             CalendarAgendaView(events: events, unlockedIDs: unlockedIDs) { handle($0, .open) }
@@ -289,6 +290,9 @@ struct DaymarkRoot: View {
     }
 
     private func refresh(requestPermission: Bool) {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-daymarkUITest") { return }
+        #endif
         WidgetCenter.shared.reloadAllTimelines()
         Task {
             do {
@@ -340,6 +344,7 @@ struct DaymarkRoot: View {
         requests.eventID = nil
         if let event = events.first(where: { $0.id == id }) {
             choose(.home)
+            memories = event.isArchived
             handle(event, .open)
         }
     }
@@ -366,6 +371,7 @@ struct DaymarkRoot: View {
                 let event = try await DaymarkSharing.accept(metadata, context: context)
                 refresh(requestPermission: false)
                 choose(.home)
+                memories = event.isArchived
                 selectedID = event.id
             } catch { report(error, title: "Couldn’t open invitation") }
         }

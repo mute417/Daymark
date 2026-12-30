@@ -2,6 +2,46 @@ import XCTest
 
 final class DaymarkUITests: XCTestCase {
     @MainActor
+    func testLockedContentAndPhotoCard() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-daymarkUITest", "-daymarkGallery"]
+        app.launch()
+
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        func verifyPrivateTextHidden() {
+            let personal = NSPredicate(format: "label CONTAINS[c] 'Confidential meeting' OR label CONTAINS[c] 'Hidden address'")
+            XCTAssertFalse(app.descendants(matching: .any).matching(personal).firstMatch.exists)
+        }
+
+        let locked = app.buttons["timeline.locked"].firstMatch
+        XCTAssertTrue(locked.waitForExistence(timeout: 12))
+        verifyPrivateTextHidden()
+        capture("08 Dark bar and locked card")
+        app.buttons["timeline.layout"].firstMatch.tap()
+        let collage = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Collage'")).firstMatch
+        if !collage.waitForExistence(timeout: 2), app.buttons["Layout"].exists { app.buttons["Layout"].tap() }
+        XCTAssertTrue(collage.waitForExistence(timeout: 8))
+        collage.tap()
+        let hero = app.buttons.matching(NSPredicate(format: "identifier == 'timeline.event' AND label BEGINSWITH 'Japan Autumn Trip'")).firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout: 10))
+        verifyPrivateTextHidden()
+        capture("09 Dark collage with photo")
+        hero.tap()
+        XCTAssertTrue(app.staticTexts["detail.title"].firstMatch.waitForExistence(timeout: 10))
+        capture("10 Trip detail")
+        app.buttons["dock.calendar"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Calendar"].firstMatch.waitForExistence(timeout: 10))
+        verifyPrivateTextHidden()
+        capture("11 Calendar")
+    }
+
+    @MainActor
     func testCreateChangeLayoutAndArchive() {
         continueAfterFailure = false
         let app = XCUIApplication()

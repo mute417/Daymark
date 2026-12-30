@@ -81,6 +81,7 @@ struct CountdownCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Unlock private countdown with \(DeviceLock.methodName)")
+        .accessibilityIdentifier("timeline.locked")
     }
 
     private var unlockedCard: some View {
