@@ -1,0 +1,64 @@
+name: Daymark iOS
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: Test iPhone and iPad, build unsigned IPA
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare Xcode and XcodeGen
+        run: |
+          mkdir -p build/logs
+          if [[ -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen 2>&1 | tee build/logs/install.log
+          fi
+
+      - name: Build and package Daymark
+        run: bash Scripts/ci.sh build 2>&1 | tee build/logs/daymark.log
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Daymark-unsigned-ipa
+          path: build/Daymark-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Run unit and interface tests on iPhone and iPad
+        run: bash Scripts/ci.sh test 2>&1 | tee build/logs/tests.log
+
+      - name: Upload Xcode test results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Daymark-test-results
+          path: build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: build/logs/
+          if-no-files-found: warn
+          retention-days: 14

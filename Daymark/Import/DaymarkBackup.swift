@@ -1,0 +1,155 @@
+import CoreTransferable
+import Foundation
+import SwiftData
+import UniformTypeIdentifiers
+
+/// Portable local data only. CloudKit ownership and share permissions aren't transferable.
+struct DaymarkBackup: Codable, Transferable {
+    private let version: Int
+    private let records: [Record]
+    var count: Int { records.count }
+
+    @MainActor
+    init(events: [CountdownEvent]) {
+        version = 1
+        records = events.map { Record($0) }
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation<Self>(exportedContentType: .json) { backup in try backup.encoded() }
+            .suggestedFileName("Daymark.json")
+    }
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(self)
+    }
+
+    static func decode(_ data: Data) throws -> Self {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let backup = try? decoder.decode(Self.self, from: data),
+              backup.version == 1, backup.records.allSatisfy(\.valid) else {
+            throw ImportFailure.invalidBackup
+        }
+        return backup
+    }
+
+    @MainActor
+    func restore(in context: ModelContext, excluding unlockedIDs: Set<UUID>) throws -> Int {
+        let current = try context.fetch(FetchDescriptor<CountdownEvent>(sortBy: [SortDescriptor(\.targetDate)]))
+        var seen = unlockedIDs.union(current.map(\.id))
+        var hasHero = current.contains { $0.isPinned && !$0.isArchived }
+        let additions = records.filter { seen.insert($0.id).inserted }
+        guard !additions.isEmpty else { return 0 }
+        if context.hasChanges { try context.save() }
+        do {
+            try context.transaction {
+                for record in additions {
+                    let event = record.event()
+                    event.isPinned = record.isPinned && !record.isArchived && !hasHero
+                    hasHero = hasHero || event.isPinned
+                    context.insert(event)
+                    for note in record.memories {
+                        let entry = MemoryEntry(date: note.date, text: note.text)
+                        context.insert(entry)
+                        entry.event = event
+                    }
+                }
+            }
+        } catch {
+            context.rollback()
+            throw error
+        }
+        return additions.count
+    }
+
+    private struct Memory: Codable, Sendable {
+        let date: Date
+        let text: String
+    }
+
+    private struct Record: Codable, Sendable {
+        let id: UUID
+        let title, shortLabel, notes: String
+        let targetDate, createdAt: Date
+        let archivedDate: Date?
+        let recurrence, timeZoneID, calendarSystem: String
+        let allDay, businessDaysOnly: Bool
+        let location, backgroundMode, accentHex: String
+        let photoData: Data?
+        let photoFocalX, photoFocalY: Double
+        let notificationsEnabled, timeSensitive: Bool
+        let reminderOffsets: [Int]
+        let isPrivate, isArchived, isPinned: Bool
+        let memories: [Memory]
+
+        var valid: Bool {
+            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && ["once", "weekly", "monthly", "yearly"].contains(recurrence)
+                && ["gregorian", "chinese", "islamic", "indian"].contains(calendarSystem)
+                && ["auto", "color", "photo"].contains(backgroundMode)
+                && (0...1).contains(photoFocalX) && (0...1).contains(photoFocalY)
+                && Set(reminderOffsets).isSubset(of: [0, 1, 3, 7, 30])
+        }
+
+        @MainActor
+        init(_ event: CountdownEvent) {
+            id = event.id
+            title = event.title
+            shortLabel = event.shortLabel
+            notes = event.notes
+            targetDate = event.targetDate
+            createdAt = event.createdAt
+            archivedDate = event.archivedDate
+            recurrence = event.recurrence
+            timeZoneID = event.timeZoneID
+            calendarSystem = event.calendarSystem
+            allDay = event.allDay
+            businessDaysOnly = event.businessDaysOnly
+            location = event.location
+            backgroundMode = event.backgroundMode
+            accentHex = event.accentHex
+            photoData = event.photoData
+            photoFocalX = event.photoFocalX
+            photoFocalY = event.photoFocalY
+            notificationsEnabled = event.notificationsEnabled
+            timeSensitive = event.timeSensitive
+            reminderOffsets = event.reminderOffsets
+            isPrivate = event.isPrivate
+            isArchived = event.isArchived
+            isPinned = event.isPinned
+            memories = event.memories.map { Memory(date: $0.date, text: $0.text) }
+        }
+
+        @MainActor
+        func event() -> CountdownEvent {
+            let item = CountdownEvent(title: title, targetDate: targetDate)
+            item.id = id
+            item.shortLabel = shortLabel
+            item.notes = notes
+            item.createdAt = createdAt
+            item.archivedDate = archivedDate
+            item.recurrence = recurrence
+            item.timeZoneID = timeZoneID
+            item.calendarSystem = calendarSystem
+            item.allDay = allDay
+            item.businessDaysOnly = businessDaysOnly
+            item.location = location
+            item.backgroundMode = backgroundMode
+            item.accentHex = accentHex
+            item.photoData = photoData
+            item.photoFocalX = photoFocalX
+            item.photoFocalY = photoFocalY
+            item.notificationsEnabled = notificationsEnabled
+            item.timeSensitive = timeSensitive
+            item.reminderOffsets = Array(Set(reminderOffsets)).sorted()
+            item.isPrivate = isPrivate
+            item.isArchived = isArchived
+            item.isShared = false
+            return item
+        }
+    }
+}
