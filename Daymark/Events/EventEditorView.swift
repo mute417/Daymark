@@ -12,18 +12,18 @@ private struct EventDraft {
     var recurrence: String
     var timeZoneID: String
     var calendarSystem: String
-    var businessDaysOnly: Bool
     var location: String
+    var point: MapPoint?
+    var address: String?
     var backgroundMode: String
     var accentHex: String
     var photoData: Data?
     var photoFocalX: Double
     var photoFocalY: Double
+    var zoom: Double
     var notificationsEnabled: Bool
     var reminderOffsets: Set<Int>
     var timeSensitive: Bool
-    var isPrivate: Bool
-    var isShared: Bool
     var isPinned: Bool
 
     init(_ event: CountdownEvent) {
@@ -35,18 +35,18 @@ private struct EventDraft {
         recurrence = event.recurrence
         timeZoneID = event.timeZoneID
         calendarSystem = event.calendarSystem
-        businessDaysOnly = event.businessDaysOnly
         location = event.location
+        point = event.place.point
+        address = event.locationAddress
         backgroundMode = event.backgroundMode
         accentHex = event.accentHex
         photoData = event.photoData
         photoFocalX = event.photoFocalX
         photoFocalY = event.photoFocalY
+        zoom = event.photoZoom ?? 1
         notificationsEnabled = event.notificationsEnabled
         reminderOffsets = event.reminderOffsets.isEmpty ? [0] : Set(event.reminderOffsets)
         timeSensitive = event.timeSensitive
-        isPrivate = event.isPrivate
-        isShared = event.isShared
         isPinned = event.isPinned
     }
 
@@ -58,7 +58,6 @@ private struct EventDraft {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (backgroundMode != "photo" || photoData != nil)
             && (!notificationsEnabled || !reminderOffsets.isEmpty)
-            && !(isPrivate && isShared)
     }
 
     // Keep the wall time the user picked when switching time zones.
@@ -85,18 +84,16 @@ private struct EventDraft {
         event.recurrence = recurrence
         event.timeZoneID = timeZoneID
         event.calendarSystem = calendarSystem
-        event.businessDaysOnly = businessDaysOnly
-        event.location = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        event.place = EventPlace(name: location, point: point, address: address)
         event.backgroundMode = backgroundMode
         event.accentHex = accentHex
         event.photoData = backgroundMode == "photo" ? photoData : nil
         event.photoFocalX = photoFocalX
         event.photoFocalY = photoFocalY
+        event.photoZoom = zoom
         event.notificationsEnabled = notificationsEnabled
         event.reminderOffsets = reminderOffsets.sorted()
         event.timeSensitive = timeSensitive
-        event.isPrivate = isPrivate
-        event.isShared = isShared
         event.isPinned = isPinned
     }
 }
@@ -112,6 +109,8 @@ struct EventEditorView: View {
     @State private var selection: PhotosPickerItem?
     @State private var loadingPhoto = false
     @State private var photoError = false
+    @State private var chooseLocation = false
+    @State private var frameRequest: PhotoFrameRequest?
 
     init(event: CountdownEvent, isNew: Bool, onSave: @escaping (CountdownEvent) -> Void) {
         self.event = event
@@ -121,7 +120,6 @@ struct EventEditorView: View {
     }
 
     private var canSave: Bool { draft.valid && !loadingPhoto }
-    private var existingShare: Bool { !isNew && event.isShared }
 
     var body: some View {
         NavigationStack {
@@ -136,7 +134,7 @@ struct EventEditorView: View {
                 schedule
                 reminders
                 appearance
-                options
+                Section { Toggle("Pin as Hero", isOn: $draft.isPinned) }
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
@@ -156,6 +154,21 @@ struct EventEditorView: View {
                 }
             }
             .task(id: selection) { await loadPhoto() }
+            .fullScreenCover(isPresented: $chooseLocation) {
+                LocationPickerView(place: EventPlace(name: draft.location, point: draft.point, address: draft.address)) { selected in
+                    draft.location = selected.name
+                    draft.point = selected.point
+                    draft.address = selected.address
+                }
+            }
+            .fullScreenCover(item: $frameRequest) { request in
+                PhotoFrameEditor(request: request) { crop in
+                    draft.photoData = request.data
+                    draft.photoFocalX = crop.x
+                    draft.photoFocalY = crop.y
+                    draft.zoom = crop.zoom
+                }
+            }
             .alert("Couldn’t load photo", isPresented: $photoError) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -207,10 +220,37 @@ struct EventEditorView: View {
                 Text("Hijri (Islamic)").tag("islamic")
                 Text("Hindu (Indian)").tag("indian")
             }
-            Toggle("Business Days Only", isOn: $draft.businessDaysOnly)
-            EditorTextField("Location", prompt: "Place or address", text: $draft.location)
-        } footer: {
-            if draft.businessDaysOnly { Text("Counts Monday through Friday.") }
+            HStack(spacing: 8) {
+                Button { chooseLocation = true } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "map.fill").foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(draft.location.isEmpty ? "Location" : draft.location)
+                                .foregroundStyle(.primary).lineLimit(2)
+                            Text(draft.address ?? (draft.location.isEmpty ? "Search or drop a pin" : "Change on map"))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("editor.map")
+                if draft.point != nil || !draft.location.isEmpty {
+                    Button {
+                        draft.point = nil
+                        draft.location = ""
+                        draft.address = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Remove location")
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -255,51 +295,27 @@ struct EventEditorView: View {
                     }
                 }
                 if let data = draft.photoData {
-                    VStack(spacing: 10) {
-                        FocalPhoto(data: data, x: draft.photoFocalX, y: draft.photoFocalY)
+                    Button {
+                        let crop = PhotoCrop(x: draft.photoFocalX, y: draft.photoFocalY, zoom: draft.zoom)
+                        frameRequest = PhotoFrameRequest(data: data, initial: crop)
+                    } label: {
+                        FocalPhoto(data: data, x: draft.photoFocalX, y: draft.photoFocalY, zoom: draft.zoom)
                             .frame(height: 144)
                             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        Slider(value: $draft.photoFocalX, in: 0...1) {
-                            Text("Horizontal focus")
-                        } minimumValueLabel: {
-                            Image(systemName: "arrow.left")
-                        } maximumValueLabel: {
-                            Image(systemName: "arrow.right")
-                        }
-                        Slider(value: $draft.photoFocalY, in: 0...1) {
-                            Text("Vertical focus")
-                        } minimumValueLabel: {
-                            Image(systemName: "arrow.up")
-                        } maximumValueLabel: {
-                            Image(systemName: "arrow.down")
-                        }
+                            .overlay(alignment: .bottomTrailing) {
+                                Label("Frame Photo", systemImage: "crop")
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                                    .padding(10).background(.black.opacity(0.6), in: Capsule())
+                                    .padding(10)
+                            }
                     }
-                    .padding(.vertical, 6)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("editor.frame")
+                    SaveMediaButton(items: [.photo(data)])
                 }
             } else {
                 Text("Colors and artwork match the title, location, and notes.")
                     .font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var options: some View {
-        Section {
-            Toggle("Lock with \(DeviceLock.methodName)", isOn: $draft.isPrivate)
-                .disabled(draft.isShared)
-            Toggle("Share with iCloud", isOn: $draft.isShared)
-                .disabled(draft.isPrivate || existingShare)
-            Toggle("Pin as Hero", isOn: $draft.isPinned)
-        } footer: {
-            if draft.isPrivate {
-                Text("Private events are hidden from widgets and can’t be shared with iCloud.")
-            } else if draft.isShared {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Only the title, CarPlay label, date and time, recurrence, calendar, time zone, business day setting, and location are shared.")
-                    Text(existingShare
-                         ? "To stop sharing, open Manage Sharing in the countdown details."
-                         : "Choose who to invite after saving.")
-                }
             }
         }
     }
@@ -320,9 +336,9 @@ struct EventEditorView: View {
         do {
             let data = try await EventPhotoLoader.photo(from: selection)
             try Task.checkCancellation()
-            draft.photoData = data
-            draft.photoFocalX = 0.5
-            draft.photoFocalY = 0.5
+            frameRequest = PhotoFrameRequest(data: data)
+            self.selection = nil
+            loadingPhoto = false
         } catch {
             if !Task.isCancelled { photoError = true }
         }
@@ -472,7 +488,7 @@ private struct TimeZoneList: View {
     }
 }
 
-private enum EventPhotoLoader {
+enum EventPhotoLoader {
     /// Downsample at decode time and omit the source photo's location metadata.
     static func photo(from item: PhotosPickerItem) async throws -> Data {
         let options: [CFString: Any] = [

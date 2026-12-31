@@ -13,14 +13,13 @@ enum CardFormat {
 }
 
 enum EventAction {
-    case open, edit, pin, archive, directions, test
+    case open, edit, pin, archive, directions
 }
 
 struct CountdownCard: View {
     let event: CountdownEvent
     let now: Date
     let format: CardFormat
-    let locked: Bool
     let action: (EventAction) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -29,69 +28,24 @@ struct CountdownCard: View {
     }
 
     var body: some View {
-        if locked {
-            lockedCard
-        } else {
-            unlockedCard
-                .contextMenu {
-                    if event.sharedOwner == nil {
-                        Button("Edit", systemImage: "pencil") { action(.edit) }
-                    }
-                    if !event.isArchived {
-                        Button(event.isPinned ? "Unpin" : "Pin as Hero",
-                               systemImage: event.isPinned ? "pin.slash" : "pin") { action(.pin) }
-                    }
-                    Button(event.isArchived ? "Restore" : "Archive",
-                           systemImage: event.isArchived ? "arrow.uturn.backward" : "archivebox") {
-                        action(.archive)
-                    }
+        content
+            .contextMenu {
+                if event.sharedOwner == nil {
+                    Button("Edit", systemImage: "pencil") { action(.edit) }
                 }
-                .privacySensitive(event.isPrivate)
-        }
-    }
-
-    // Never place event text or the underlying photograph in a locked view,
-    // even when accessibility services inspect the view hierarchy.
-    private var lockedCard: some View {
-        Button { action(.open) } label: {
-            VStack(spacing: 10) {
-                Image(systemName: "lock.fill").font(.title2).opacity(0.75)
-                Text("Tap to unlock with \(DeviceLock.methodName)")
-                    .font(.footnote.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: format == .bar ? 140 : format.minHeight,
-                   maxHeight: format == .tile ? .infinity : nil)
-            .background {
-                GeometryReader { proxy in
-                    let width = proxy.size.width
-                    ZStack {
-                        LinearGradient(colors: [Color(hex: "C8676F"), Color(hex: "622D42"), Color(hex: "281B2B")],
-                                       startPoint: .top, endPoint: .bottom)
-                        RadialGradient(colors: [Color(hex: "D4434A").opacity(0.8), .clear],
-                                       center: UnitPoint(x: 0.28, y: 0.29),
-                                       startRadius: 0, endRadius: width * 0.44)
-                        RadialGradient(colors: [.black.opacity(0.7), .clear],
-                                       center: UnitPoint(x: 0.8, y: 0.38),
-                                       startRadius: 0, endRadius: width * 0.33)
-                    }
+                if !event.isArchived {
+                    Button(event.isPinned ? "Unpin" : "Pin as Hero",
+                           systemImage: event.isPinned ? "pin.slash" : "pin") { action(.pin) }
+                }
+                Button(event.isArchived ? "Restore" : "Archive",
+                       systemImage: event.isArchived ? "arrow.uturn.backward" : "archivebox") {
+                    action(.archive)
                 }
             }
-            .clipShape(shape)
-            .foregroundStyle(.white)
-            .environment(\.colorScheme, .dark)
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Unlock private countdown with \(DeviceLock.methodName)")
-        .accessibilityIdentifier("timeline.locked")
+            .privacySensitive(event.isPrivate)
     }
 
-    private var unlockedCard: some View {
+    private var content: some View {
         let reading = EventReading(event, at: now)
         return VStack(alignment: .leading, spacing: format == .bar ? 8 : 5) {
             Group {
@@ -184,7 +138,7 @@ struct CountdownCard: View {
 
     @ViewBuilder private func unit(_ reading: EventReading, font: Font) -> some View {
         if !reading.unit.isEmpty {
-            Text(reading.unit.replacingOccurrences(of: "business", with: "biz"))
+            Text(reading.unit)
                 .font(font.weight(.semibold))
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
@@ -196,17 +150,17 @@ struct CountdownCard: View {
                               : AnyLayout(HStackLayout(spacing: 7))
         return layout {
             if event.notificationsEnabled {
-                Button { action(.test) } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "bell.fill")
-                        Text("\(event.reminderOffsets.count)")
-                    }
-                    .padding(.horizontal, 9)
-                    .frame(minHeight: 25)
-                    .background(.orange.opacity(0.38), in: Capsule())
-                    .fixedSize()
+                HStack(spacing: 3) {
+                    Image(systemName: "bell.fill")
+                    Text("\(event.reminderOffsets.count)")
                 }
-                .accessibilityLabel("Send a test alert, \(event.reminderOffsets.count) reminders")
+                .padding(.horizontal, 9)
+                .frame(minHeight: 25)
+                .background(.orange.opacity(0.38), in: Capsule())
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(event.reminderOffsets.count) reminders")
+                .allowsHitTesting(false)
             }
             if !event.location.isEmpty {
                 Button { action(.directions) } label: {

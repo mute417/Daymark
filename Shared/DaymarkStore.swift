@@ -13,16 +13,20 @@ final class CountdownEvent {
     var recurrence = "once"
     var timeZoneID: String
     var calendarSystem = "gregorian"
-    var businessDaysOnly = false
     var location = ""
+    var latitude: Double?
+    var longitude: Double?
+    var locationAddress: String?
     var backgroundMode = "auto"
     var accentHex = "EC4899"
     @Attribute(.externalStorage) var photoData: Data?
     var photoFocalX = 0.5
     var photoFocalY = 0.5
+    var photoZoom: Double?
     var notificationsEnabled = false
     var reminderOffsets: [Int] = [0] // Calendar days before each occurrence.
     var timeSensitive = false
+    // Retain the exclusion from widgets, Siri and sharing for pre-1.1 private events.
     var isPrivate = false
     var isShared = false
     var sharedOwner: String?
@@ -47,6 +51,10 @@ final class MemoryEntry {
     @Attribute(.unique) var id: UUID
     var date: Date
     var text: String
+    @Attribute(.externalStorage) var photoData: Data?
+    @Attribute(.externalStorage) var videoData: Data?
+    var videoExtension: String?
+    var videoPoster: Data?
     var event: CountdownEvent?
 
     init(date: Date, text: String) {
@@ -57,12 +65,8 @@ final class MemoryEntry {
 }
 
 enum DaymarkStore {
-    static let groupID = Bundle.main.object(forInfoDictionaryKey: "DaymarkAppGroup") as? String
-        ?? "group.com.daymark.app"
-
-    private static var groupURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)
-    }
+    static let groupID = DaymarkGroup.shared.id
+    private static var groupURL: URL? { DaymarkGroup.shared.url }
 
     static var hasSharedContainer: Bool { groupURL != nil }
 

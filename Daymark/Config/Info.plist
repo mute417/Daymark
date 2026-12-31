@@ -35,8 +35,12 @@
         <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
         <key>CFBundleURLSchemes</key><array><string>daymark</string></array>
     </dict></array>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Save a copy of the photos and videos you choose from Daymark to your Photos library.</string>
     <key>NSFaceIDUsageDescription</key>
-    <string>Unlock your private countdowns with Face ID.</string>
+    <string>Unlock Daymark at launch and after locking your device.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Use your position to place a pin on the map when you tap My Location. You can also search or drop a pin without location access.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Browse your calendar to choose events to import into Daymark.</string>
     <key>NSRemindersFullAccessUsageDescription</key>

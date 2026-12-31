@@ -7,12 +7,10 @@ private struct EditorRequest: Identifiable {
     let id = UUID()
     let event: CountdownEvent
     let isNew: Bool
-    let wasShared: Bool
 
     init(_ event: CountdownEvent, isNew: Bool) {
         self.event = event
         self.isNew = isNew
-        wasShared = event.isShared
     }
 }
 
@@ -30,14 +28,14 @@ struct DaymarkRoot: View {
     @Query(sort: \CountdownEvent.targetDate) private var events: [CountdownEvent]
     @ObservedObject private var requests = OpenRequests.shared
     @AppStorage("daymark.alerts") private var alertsEnabled = true
+    @AppStorage("daymark.previews") private var previews = true
     @State private var tab: DockTab = .home
     @State private var memories = false
     @State private var selectedID: UUID?
     @State private var visibility: NavigationSplitViewVisibility = .all
-    @State private var unlockedIDs = Set<UUID>()
-    @State private var authenticating = false
+    @EnvironmentObject private var access: DaymarkAccess
     @State private var editor: EditorRequest?
-    @State private var location: String?
+    @State private var location: EventPlace?
     @State private var notice: Notice?
     @State private var cloudSheet: CloudInvitation?
     @State private var afterSave: EditorRequest?
@@ -53,7 +51,7 @@ struct DaymarkRoot: View {
         guard split else { return nil }
         if let selectedID { return selectedID }
         let archive = tab == .home && memories
-        let candidates = events.filter { $0.isArchived == archive && !$0.isPrivate }
+        let candidates = events.filter { $0.isArchived == archive }
         if archive {
             return candidates.max { ($0.archivedDate ?? $0.targetDate) < ($1.archivedDate ?? $1.targetDate) }?.id
         }
@@ -70,9 +68,6 @@ struct DaymarkRoot: View {
                 if preparingShare {
                     ProgressView("Contacting iCloud…")
                         .padding(22).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-                }
-                if phase != .active && !unlockedIDs.isEmpty {
-                    Color(uiColor: .systemBackground).ignoresSafeArea()
                 }
             }
             .sheet(item: $editor, onDismiss: finishEditing) { request in
@@ -101,20 +96,19 @@ struct DaymarkRoot: View {
                     Button("Directions in \(service.rawValue)") { maps(service, place: place, directions: true) }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text($0) }
+            } message: { Text($0.name) }
             .onChange(of: phase, initial: true) { _, current in
-                if current == .background { lock() }
                 if current == .active { activate() }
             }
+            .onChange(of: access.session.enabled) { _, _ in refresh(requestPermission: false) }
             .onChange(of: alertsEnabled) { _, enabled in refresh(requestPermission: enabled) }
+            .onChange(of: previews) { _, _ in refreshWidgets() }
+            .onReceive(NotificationCenter.default.publisher(for: .daymarkRefreshWidgets)) { _ in refreshWidgets() }
             .onReceive(NotificationCenter.default.publisher(for: .daymarkEventsChanged)) { _ in
                 refresh(requestPermission: true)
             }
-            .onOpenURL { url in
-                guard url.scheme == "daymark", url.host == "event" else { return }
-                requests.eventID = UUID(uuidString: url.lastPathComponent)
-            }
             .onChange(of: requests.eventID, initial: true) { _, _ in openRequestedEvent() }
+            .onChange(of: requests.importID) { _, _ in openInboxIfNeeded() }
             .onChange(of: requests.invitation, initial: true) { _, metadata in
                 guard let metadata else { return }
                 requests.invitation = nil
@@ -152,39 +146,32 @@ struct DaymarkRoot: View {
     @ViewBuilder private var section: some View {
         switch tab {
         case .home:
-            HomeTimeline(events: events, unlockedIDs: unlockedIDs, highlightedID: detailID, memories: Binding(
+            HomeTimeline(events: events, highlightedID: detailID, memories: Binding(
                 get: { memories }, set: { showingArchive in
                     memories = showingArchive
                     selectedID = nil
                 }),
                          add: add, action: handle)
         case .calendar:
-            CalendarAgendaView(events: events, unlockedIDs: unlockedIDs) { handle($0, .open) }
+            CalendarAgendaView(events: events) { handle($0, .open) }
         case .imports:
-            ImportHubView(unlockedIDs: unlockedIDs) { editor = EditorRequest($0, isNew: true) }
+            ImportHubView() { editor = EditorRequest($0, isNew: true) }
         case .settings:
-            SettingsView(events: events, split: widthClass == .regular, lock: {
-                lock()
-                notice = Notice(title: "Private events locked", body: "Unlock each private countdown to view it again.")
-            }, test: { test(nil) }, alertsEnabled: $alertsEnabled)
+            SettingsView(events: events, alertsEnabled: $alertsEnabled) { event in
+                share(event)
+            }
         }
     }
 
     @ViewBuilder private func detail(_ id: UUID) -> some View {
         if let event = events.first(where: { $0.id == id }) {
-            if event.isPrivate && !unlockedIDs.contains(id) {
-                Button("Unlock private countdown") { handle(event, .open) }
-            } else {
-                EventDetailView(event: event,
-                                onEdit: { handle(event, .edit) },
-                                onArchive: { handle(event, .archive) },
-                                onDirections: { handle(event, .directions) },
-                                onTest: { handle(event, .test) },
-                                onShareCloud: { share(event) },
-                                onDelete: { delete(event) })
-                    .id(id)
-                    .privacySensitive(event.isPrivate)
-            }
+            EventDetailView(event: event,
+                            onEdit: { handle(event, .edit) },
+                            onArchive: { handle(event, .archive) },
+                            onDirections: { handle(event, .directions) },
+                            onDelete: { delete(event) })
+                .id(id)
+                .privacySensitive(access.session.enabled || event.isPrivate)
         } else {
             ContentUnavailableView("Countdown unavailable", systemImage: "calendar.badge.exclamationmark")
         }
@@ -202,20 +189,6 @@ struct DaymarkRoot: View {
     }
 
     private func handle(_ event: CountdownEvent, _ action: EventAction) {
-        if event.isPrivate && !unlockedIDs.contains(event.id) {
-            guard !authenticating else { return }
-            authenticating = true
-            Task {
-                defer { authenticating = false }
-                do {
-                    if try await DeviceLock.authenticate(), phase != .background {
-                        unlockedIDs.insert(event.id)
-                        handle(event, action)
-                    }
-                } catch { report(error, title: "Couldn’t unlock countdown") }
-            }
-            return
-        }
         switch action {
         case .open: selectedID = event.id
         case .edit:
@@ -232,8 +205,7 @@ struct DaymarkRoot: View {
                 choose(.home)
                 memories = !event.isArchived
             }
-        case .directions: location = event.location
-        case .test: test(event)
+        case .directions: location = event.place
         }
     }
 
@@ -248,8 +220,7 @@ struct DaymarkRoot: View {
         if request.isNew { context.insert(event) }
         enforceHero(event)
         if persist(refreshAfterSave: false) {
-            if event.isPrivate { unlockedIDs.remove(event.id) }
-            if request.isNew || event.isPrivate {
+            if request.isNew {
                 choose(.home)
                 memories = event.isArchived
             }
@@ -265,13 +236,9 @@ struct DaymarkRoot: View {
         let event = request.event
         refresh(requestPermission: event.notificationsEnabled)
         if event.isShared && event.sharedOwner == nil {
-            if request.wasShared {
-                Task {
-                    do { try await DaymarkSharing.update(event) }
-                    catch { report(error, title: "Saved locally. Open Manage Sharing to retry.") }
-                }
-            } else {
-                share(event, firstTime: true)
+            Task {
+                do { try await DaymarkSharing.update(event) }
+                catch { report(error, title: "Saved locally. Open iCloud Sharing in Settings to retry.") }
             }
         }
     }
@@ -279,7 +246,6 @@ struct DaymarkRoot: View {
     private func delete(_ event: CountdownEvent) {
         guard !event.isShared else { return }
         choose(.home)
-        unlockedIDs.remove(event.id)
         context.delete(event)
         _ = persist()
     }
@@ -296,20 +262,23 @@ struct DaymarkRoot: View {
         }
     }
 
-    private func lock() {
-        unlockedIDs.removeAll()
-        if editor?.event.isPrivate == true { editor = nil }
-        if events.contains(where: { $0.id == selectedID && $0.isPrivate }) {
-            selectedID = nil
-        }
-        location = nil
+    private func refreshWidgets() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-daymarkUITest") { return }
+        #endif
+        do {
+            let items = previews ? try context.fetch(FetchDescriptor<CountdownEvent>(
+                sortBy: [SortDescriptor(\.targetDate)])) : []
+            try WidgetFeed.publish(items, enabled: previews)
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch { report(error, title: "Couldn’t refresh widgets") }
     }
 
     private func refresh(requestPermission: Bool) {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-daymarkUITest") { return }
         #endif
-        WidgetCenter.shared.reloadAllTimelines()
+        refreshWidgets()
         Task {
             do {
                 // Fetch the committed state. @Query can lag an insertion or deletion by a render.
@@ -320,18 +289,7 @@ struct DaymarkRoot: View {
         }
     }
 
-    private func test(_ event: CountdownEvent?) {
-        guard alertsEnabled else {
-            notice = Notice(title: "Alerts are turned off", body: "Enable Local Alerts in Daymark Settings first.")
-            return
-        }
-        Task {
-            do { try await DaymarkAlerts.shared.test(event: event) }
-            catch { report(error, title: "Couldn’t send alert") }
-        }
-    }
-
-    private func maps(_ destination: MapDestination, place: String, directions: Bool) {
+    private func maps(_ destination: MapDestination, place: EventPlace, directions: Bool) {
         guard let url = destination.url(for: place, directions: directions) else { return }
         openURL(url) { success in
             if !success { notice = Notice(title: "Couldn’t open Maps", body: "Check your connection and try again.") }
@@ -339,6 +297,7 @@ struct DaymarkRoot: View {
     }
 
     private func activate() {
+        if requests.eventID == nil && requests.invitation == nil { openInboxIfNeeded() }
         openRequestedEvent()
         refresh(requestPermission: false)
         guard events.contains(where: { $0.sharedOwner != nil }) else { return }
@@ -355,6 +314,15 @@ struct DaymarkRoot: View {
         }
     }
 
+    private func openInboxIfNeeded() {
+        guard phase == .active, editor == nil, selectedID == nil || requests.importID != nil,
+              let latest = try? ImportInbox.app.items().first else { return }
+        let seen = UserDefaults.standard.string(forKey: "daymark.latestImport")
+        guard requests.importID != nil || latest.id.uuidString != seen else { return }
+        requests.importID = nil
+        choose(.imports)
+    }
+
     private func openRequestedEvent() {
         guard phase == .active, let id = requests.eventID else { return }
         requests.eventID = nil
@@ -365,12 +333,17 @@ struct DaymarkRoot: View {
         }
     }
 
-    private func share(_ event: CountdownEvent, firstTime: Bool = false) {
-        guard !preparingShare, event.isShared, !event.isPrivate else { return }
+    private func share(_ event: CountdownEvent) {
+        guard !preparingShare, !event.isPrivate else { return }
+        let firstTime = !event.isShared
+        event.isShared = true
         preparingShare = true
         Task {
             defer { preparingShare = false }
-            do { cloudSheet = try await DaymarkSharing.prepare(event) }
+            do {
+                cloudSheet = try await DaymarkSharing.prepare(event)
+                _ = persist()
+            }
             catch {
                 if firstTime {
                     DaymarkSharing.detach(event)

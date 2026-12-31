@@ -13,6 +13,7 @@ struct ImportedDate: Identifiable, Sendable {
     var allDay = true
     var zone = TimeZone.current
     var location = ""
+    var point: MapPoint?
     var notes = ""
     var recurrence = "once"
 
@@ -21,7 +22,7 @@ struct ImportedDate: Identifiable, Sendable {
         let event = CountdownEvent(title: title, targetDate: date)
         event.allDay = allDay
         event.timeZoneID = zone.identifier
-        event.location = location
+        event.place = EventPlace(name: location, point: point)
         event.notes = notes
         event.recurrence = recurrence
         return event
@@ -40,7 +41,7 @@ struct CalendarFile: Transferable {
         dates = events.map {
             ImportedDate(id: $0.id, title: $0.title, date: $0.occurrence(at: now),
                          allDay: $0.allDay, zone: $0.eventCalendar.timeZone,
-                         location: $0.location, notes: $0.notes)
+                         location: $0.location, point: $0.place.point, notes: $0.notes)
         }
     }
 
@@ -77,6 +78,9 @@ struct CalendarFile: Transferable {
             lines.append("SUMMARY:" + Self.escape(item.title))
             if !item.notes.isEmpty { lines.append("DESCRIPTION:" + Self.escape(item.notes)) }
             if !item.location.isEmpty { lines.append("LOCATION:" + Self.escape(item.location)) }
+            if let point = item.point {
+                lines.append("GEO:" + point.coordinates.replacingOccurrences(of: ",", with: ";"))
+            }
             lines.append("END:VEVENT")
         }
         lines.append("END:VCALENDAR")
@@ -170,6 +174,9 @@ struct CalendarFile: Transferable {
                 date: date, allDay: allDay, zone: zone,
                 location: unescape(fields["LOCATION"] ?? ""), notes: unescape(fields["DESCRIPTION"] ?? "")
             )
+            if let parts = fields["GEO"]?.components(separatedBy: ";"), parts.count == 2 {
+                entry.point = MapPoint(latitude: Double(parts[0]), longitude: Double(parts[1]))
+            }
             // Do not turn finite or complex recurrence rules into infinite series.
             if let rule = fields["RRULE"]?.uppercased(), ["FREQ=WEEKLY", "FREQ=MONTHLY", "FREQ=YEARLY"].contains(rule) {
                 entry.recurrence = String(rule.dropFirst(5)).lowercased()

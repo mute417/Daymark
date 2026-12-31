@@ -1,6 +1,7 @@
 import EventKit
+import CoreLocation
 import Foundation
-import PDFKit
+import UniformTypeIdentifiers
 
 enum ImportFailure: String, LocalizedError {
     case calendarAccess = "Allow full calendar access for Daymark in Settings to choose an event."
@@ -25,7 +26,9 @@ enum DateSources {
             guard let start = event.startDate, start >= today, event.status != .canceled else { return nil }
             return ImportedDate(title: event.title ?? "Calendar event", date: start, allDay: event.isAllDay,
                                 zone: event.isAllDay ? .current : (event.timeZone ?? .current),
-                                location: event.location ?? "", notes: event.notes ?? "")
+                                location: event.location ?? "",
+                                point: (event.structuredLocation?.geoLocation).flatMap { MapPoint($0.coordinate) },
+                                notes: event.notes ?? "")
         }.sorted { $0.date < $1.date }
     }
 
@@ -59,29 +62,31 @@ enum DateSources {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let fileType = url.pathExtension.lowercased()
-        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         if fileType == "json" {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             return .backup(try DaymarkBackup.decode(data))
         }
-        if fileType == "pdf" {
-            guard size <= 32_000_000 else { throw ImportFailure.tooLarge }
-            guard let pdf = PDFDocument(url: url), !pdf.isLocked else { throw ImportFailure.unreadable }
-            var extracted = ""
-            for index in 0..<pdf.pageCount {
-                try Task.checkCancellation()
-                if let text = pdf.page(at: index)?.string { extracted += text + "\n" }
-                if extracted.utf8.count >= 150_000 { break }
-            }
-            guard !extracted.isEmpty else { throw ImportFailure.unreadable }
-            return .dates(try await detect(in: extracted))
-        }
-        guard size <= 8_000_000 else { throw ImportFailure.tooLarge }
-        let text = try String(contentsOf: url, encoding: .utf8)
+        let text = try extract(url)
         if fileType == "ics" || text.contains("BEGIN:VCALENDAR") {
             return .dates(CalendarFile.parse(text))
         }
         return .dates(try await detect(in: text))
+    }
+
+    static func readText(at url: URL) async throws -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try extract(url)
+    }
+
+    private static func extract(_ url: URL) throws -> String {
+        let ext = url.pathExtension.lowercased()
+        let type = UTType(filenameExtension: ext) ?? .plainText
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= (type.conforms(to: .pdf) ? 32_000_000 : 8_000_000) else { throw ImportFailure.tooLarge }
+        let text = try IncomingText.read(Data(contentsOf: url, options: .mappedIfSafe), type: type)
+        guard !text.isEmpty else { throw ImportFailure.unreadable }
+        return text
     }
 
     static func detect(in input: String) async throws -> [ImportedDate] {

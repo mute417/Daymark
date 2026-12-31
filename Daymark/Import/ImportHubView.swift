@@ -3,12 +3,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private enum ImportSheet: Equatable, Identifiable {
-    case calendar, email, notes, document(URL), exportCalendar, exportBackup
+    case calendar, email, notes, shared(InboxItem), document(URL), exportCalendar, exportBackup
 
     var id: String {
         switch self {
         case .calendar: "Calendar"
-        case .email: "Email confirmation"
+        case .email: "Import Email"
+        case .shared: "Shared with Daymark"
         case .notes: "Notes & Reminders"
         case .document(let url): url.lastPathComponent
         case .exportCalendar: "Export calendar"
@@ -19,7 +20,6 @@ private enum ImportSheet: Equatable, Identifiable {
 
 @MainActor
 struct ImportHubView: View {
-    let unlockedIDs: Set<UUID>
     let onDraft: (CountdownEvent) -> Void
     @Query(sort: \CountdownEvent.targetDate) private var events: [CountdownEvent]
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -28,6 +28,9 @@ struct ImportHubView: View {
     @State private var chooseFile = false
     @State private var restoreOnly = false
     @State private var fileError: String?
+    @State private var inbox: [InboxItem] = []
+    @State private var removal: InboxItem?
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ScrollView {
@@ -37,31 +40,26 @@ struct ImportHubView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
                                              count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
                         card("Calendar", "Next 12 months", "calendar", .pink) { sheet = .calendar }
-                        card("Email", "Paste a confirmation", "envelope.fill", .blue) { sheet = .email }
-                        card("Documents", "PDF, ICS or text", "doc.text.fill", .purple) {
+                        card("Email", "Mail, Gmail & more", "envelope.fill", .blue) { sheet = .email }
+                        card("Documents", "PDF, ICS, EML & text", "doc.text.fill", .purple) {
                             restoreOnly = false
                             chooseFile = true
                         }
-                        card("Notes", "Text or Reminders", "checklist", .orange) { sheet = .notes }
+                        card("Notes", "Apple Notes & Reminders", "checklist", .orange) { sheet = .notes }
                     }
                 }
-                group("Try an example") {
-                    row("Japan Autumn Trip", "photo", .pink) {
-                        onDraft(ExampleCountdown.japanTrip())
-                    }
-                    Divider()
-                    row("Flight MH70 to Tokyo", "airplane", .pink) {
-                        let date = Calendar.current.date(byAdding: .day, value: 42, to: .now) ?? .now
-                        let draft = CountdownEvent(title: "Flight MH70 to Tokyo", targetDate: date)
-                        draft.location = "Narita International Airport"
-                        draft.shortLabel = "Tokyo"
-                        draft.timeZoneID = "Asia/Tokyo"
-                        onDraft(draft)
-                    }
-                    Divider()
-                    row("Music Festival Weekend", "music.note", .purple) {
-                        let date = Calendar.current.date(byAdding: .day, value: 18, to: .now) ?? .now
-                        onDraft(CountdownEvent(title: "Music Festival Weekend", targetDate: date))
+                if !inbox.isEmpty {
+                    group("Shared with Daymark") {
+                        ForEach(inbox) { item in
+                            HStack {
+                                row(item.title, "tray.full", .indigo) { sheet = .shared(item) }
+                                Button(role: .destructive) { removal = item } label: {
+                                    Image(systemName: "trash").frame(width: 44, height: 44)
+                                }
+                                .accessibilityLabel("Remove shared item")
+                            }
+                            if item.id != inbox.last?.id { Divider() }
+                        }
                     }
                 }
                 group("Backup & export") {
@@ -83,8 +81,18 @@ struct ImportHubView: View {
         }
         .navigationTitle("Import")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: phase, initial: true) { _, value in if value == .active { reloadInbox() } }
+        .alert("Remove shared item?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { item in
+            Button("Remove", role: .destructive) {
+                do { try ImportInbox.app.remove(item.id); reloadInbox() }
+                catch { fileError = error.localizedDescription }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("This only removes the shared copy from Import. Saved countdowns stay intact.") }
         .fileImporter(isPresented: $chooseFile,
-                      allowedContentTypes: restoreOnly ? [.json] : [.pdf, .daymarkICS, .plainText, .json]) { result in
+                      allowedContentTypes: restoreOnly ? [.json] : [.pdf, .daymarkICS, .plainText, .daymarkEmail, .daymarkMarkdown, .rtf, .html, .json]) { result in
             do { sheet = .document(try result.get()) }
             catch { fileError = error.localizedDescription }
         }
@@ -95,9 +103,9 @@ struct ImportHubView: View {
             NavigationStack {
                 Group {
                     if source == .exportCalendar || source == .exportBackup {
-                        ExportForm(backup: source == .exportBackup, events: events, unlockedIDs: unlockedIDs)
+                        ExportForm(backup: source == .exportBackup, events: events)
                     } else {
-                        DatePickerForm(source: source, unlockedIDs: unlockedIDs) { item in
+                        DatePickerForm(source: source) { item in
                             pendingDate = item
                             sheet = nil
                         }
@@ -110,9 +118,13 @@ struct ImportHubView: View {
                 }
             }
         }
-        .onChange(of: unlockedIDs) {
-            if sheet == .exportBackup || sheet == .exportCalendar { sheet = nil }
-        }
+    }
+
+    private func reloadInbox() {
+        do {
+            inbox = try ImportInbox.app.items()
+            UserDefaults.standard.set(inbox.first?.id.uuidString, forKey: "daymark.latestImport")
+        } catch { fileError = error.localizedDescription }
     }
 
     private func openDraft() {
@@ -171,25 +183,24 @@ struct ImportHubView: View {
 private struct ExportForm: View {
     let backup: Bool
     let events: [CountdownEvent]
-    let unlockedIDs: Set<UUID>
     @State private var includeUnlocked = false
 
     var body: some View {
         let eligible = events.filter { backup || !$0.isArchived }
-        let selected = eligible.filter { !$0.isPrivate || (includeUnlocked && unlockedIDs.contains($0.id)) }
+        let selected = eligible.filter { !$0.isPrivate || includeUnlocked }
         Form {
             Section {
                 LabeledContent("Countdowns", value: selected.count.formatted())
-                if eligible.contains(where: { $0.isPrivate && unlockedIDs.contains($0.id) }) {
-                    Toggle("Include unlocked private events", isOn: $includeUnlocked)
+                if eligible.contains(where: { $0.isPrivate }) {
+                    Toggle("Include previously private events", isOn: $includeUnlocked)
                 }
             } footer: {
                 Text(backup
-                     ? "Includes memories, notes, photos and alert settings. CloudKit shares stay with the original account."
-                     : "Exports one date per active countdown, including notes and locations. Repeats and alerts stay in Daymark.")
+                     ? "Includes memories, notes, photos, videos and alert settings. CloudKit shares stay with the original account."
+                     : "Exports one date per active countdown, including notes, locations and exact pins. Repeats and alerts stay in Daymark.")
             }
             if selected.isEmpty {
-                Text("Add a countdown or unlock a private event to export it.").foregroundStyle(.secondary)
+                Text("Choose at least one countdown to export.").foregroundStyle(.secondary)
             } else {
                 Section {
                     if backup {
@@ -202,7 +213,7 @@ private struct ExportForm: View {
                         }
                     }
                 } footer: {
-                    Text("Locked events are excluded. Anyone with the file can read its contents.")
+                    Text("Anyone with the file can read its contents.")
                 }
             }
         }
@@ -212,7 +223,6 @@ private struct ExportForm: View {
 @MainActor
 private struct DatePickerForm: View {
     let source: ImportSheet
-    let unlockedIDs: Set<UUID>
     let select: (ImportedDate) -> Void
     @Environment(\.modelContext) private var context
     @State private var reminders = false
@@ -224,31 +234,56 @@ private struct DatePickerForm: View {
     @State private var failure: String?
     @State private var loading = false
     @FocusState private var editing: Bool
+    @EnvironmentObject private var access: DaymarkAccess
+    @State private var readingFile = false
 
     private var acceptsText: Bool {
-        source == .email || (source == .notes && !reminders)
+        if case .shared = source { return true }
+        return source == .email || (source == .notes && !reminders)
     }
 
     var body: some View {
         Form {
             if source == .notes {
                 Picker("Source", selection: $reminders) {
-                    Text("Paste note").tag(false)
+                    Text("Apple Notes").tag(false)
                     Text("Reminders").tag(true)
                 }
                 .pickerStyle(.segmented)
             }
             if acceptsText {
+                if source == .email || source == .notes {
+                    Section {
+                        Label(source == .email
+                              ? "Select message text in Mail, Gmail or another app and share it to Daymark. You can also share a PDF or open an email file."
+                              : "In Apple Notes, tap Share, choose Send a Copy, then select Daymark. Open the shared text in Import.",
+                              systemImage: "square.and.arrow.up")
+                            .font(.subheadline)
+                        Button { readingFile = true } label: {
+                            Label(source == .email ? "Open Email or Attachment" : "Open Exported Note",
+                                  systemImage: "folder")
+                        }
+                    }
+                }
                 Section {
                     TextField("Paste text with a date", text: $text, axis: .vertical)
                         .lineLimit(4...9)
                         .focused($editing)
                         .onChange(of: text) { results = nil; failure = nil }
+                    PasteButton(payloadType: String.self) { values in text = values.joined(separator: "\n") }
                     Button("Find dates") {
                         editing = false
                         Task { await load() }
                     }
                     .disabled(loading || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Use as countdown notes") {
+                        if let item = try? InboxItem(text: text) {
+                            select(ImportedDate(title: item.title,
+                                                date: Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now,
+                                                notes: item.text))
+                        }
+                    }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } footer: {
                     Text("Daymark looks for dates on this device. Choose one to review before saving.")
                 }
@@ -258,12 +293,23 @@ private struct DatePickerForm: View {
             if let backup { restoreSection(backup) }
             if let results { choices(results) }
         }
+        .fileImporter(isPresented: $readingFile, allowedContentTypes: [
+            .daymarkEmail, .pdf, .plainText, .daymarkMarkdown, .rtf, .html
+        ]) { result in
+            Task {
+                do {
+                    text = try await DateSources.readText(at: result.get())
+                    await load()
+                } catch { failure = error.localizedDescription }
+            }
+        }
         .task(id: reminders) {
             results = nil
             failure = nil
             search = ""
             loading = false
-            if !acceptsText { await load() }
+            if case .shared(let item) = source { text = item.text; await load() }
+            else if !acceptsText { await load() }
         }
     }
 
@@ -281,7 +327,11 @@ private struct DatePickerForm: View {
                     search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
                         || $0.location.localizedCaseInsensitiveContains(search)
                 }) { item in
-                    Button { select(item) } label: {
+                    Button {
+                        var draft = item
+                        if acceptsText && !text.contains("BEGIN:VCALENDAR") { draft.notes = text }
+                        select(draft)
+                    } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title).font(.headline).lineLimit(2)
@@ -317,7 +367,11 @@ private struct DatePickerForm: View {
                 Button("Restore missing countdowns") {
                     do {
                         failure = nil
-                        let count = try backup.restore(in: context, excluding: unlockedIDs)
+                        guard !backup.containsPrivateEvents || access.session.enabled else {
+                            failure = "Enable app lock in Settings before restoring older private countdowns."
+                            return
+                        }
+                        let count = try backup.restore(in: context)
                         restoredCount = count
                         if count > 0 { NotificationCenter.default.post(name: .daymarkEventsChanged, object: nil) }
                     } catch {
@@ -344,8 +398,9 @@ private struct DatePickerForm: View {
                 data = .dates(try await DateSources.calendar())
             case .notes where reminders:
                 data = .dates(try await DateSources.reminders())
-            case .email, .notes:
-                data = .dates(try await DateSources.detect(in: requestedText))
+            case .email, .notes, .shared:
+                if requestedText.contains("BEGIN:VCALENDAR") { data = .dates(CalendarFile.parse(requestedText)) }
+                else { data = .dates(try await DateSources.detect(in: requestedText)) }
                 guard acceptsText, requestedText == text else { return }
             case .document(let url):
                 data = try await DateSources.document(at: url)

@@ -1,18 +1,20 @@
 import SwiftUI
+import MapKit
 
 struct EventDetailView: View {
     let event: CountdownEvent
     let onEdit: () -> Void
     let onArchive: () -> Void
     let onDirections: () -> Void
-    let onTest: () -> Void
-    let onShareCloud: () -> Void
     let onDelete: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showShareCard = false
     @State private var confirmDeletion = false
+    @State private var savingMedia = false
+    @State private var saveFailure: String?
+    @State private var mediaToSave: [MemoryMedia] = []
     @State private var celebration = 0
     @State private var celebrating = false
 
@@ -27,7 +29,6 @@ struct EventDetailView: View {
                             DevicePreviews(event: event)
                         }
                         EventMemoryTimeline(event: event)
-                        management
                     }
                     .padding(16)
                     .frame(maxWidth: 720)
@@ -64,14 +65,61 @@ struct EventDetailView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
-            if event.sharedOwner == nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Edit", action: onEdit).tint(.white)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if event.sharedOwner == nil {
+                    Button(action: onEdit) { Image(systemName: "pencil") }.tint(.white)
+                        .accessibilityLabel("Edit countdown")
+                        .accessibilityIdentifier("detail.edit")
                 }
+                Button(role: .destructive) {
+                    mediaToSave = event.isShared ? [] : MemoryMedia.all(for: event)
+                    confirmDeletion = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .tint(.white)
+                .accessibilityLabel("Delete countdown")
+                .accessibilityIdentifier("detail.delete")
             }
         }
+        .disabled(savingMedia)
+        .overlay {
+            if savingMedia {
+                ProgressView("Saving media…").padding(20)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .alert(event.isShared ? "Countdown is shared" : "Delete “\(event.title)”?",
+               isPresented: $confirmDeletion) {
+            if !event.isShared {
+                if !mediaToSave.isEmpty {
+                    Button("Save Media & Delete") { saveAndDelete() }
+                }
+                Button("Delete Countdown", role: .destructive, action: onDelete)
+                    .accessibilityIdentifier("detail.confirmDelete")
+            }
+            Button(event.isShared ? "OK" : "Cancel", role: .cancel) {}
+        } message: {
+            Text(event.isShared
+                 ? "Stop sharing or leave this countdown in Settings → Share with iCloud before deleting it."
+                 : "This will also delete its memories, photos and videos. This can’t be undone.")
+        }
+        .alert("Countdown kept", isPresented: Binding(
+            get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }
+        )) { Button("OK", role: .cancel) {} } message: { Text(saveFailure ?? "") }
         .sheet(isPresented: $showShareCard) {
             EventShareCard(event: event)
+        }
+    }
+
+    private func saveAndDelete() {
+        savingMedia = true
+        Task {
+            defer { savingMedia = false }
+            do {
+                try await MemoryMedia.save(mediaToSave)
+                if !Task.isCancelled && event.modelContext != nil { onDelete() }
+            } catch { saveFailure = error.localizedDescription }
         }
     }
 
@@ -89,6 +137,7 @@ struct EventDetailView: View {
                 action("Directions", icon: "arrow.triangle.turn.up.right.diamond.fill", perform: onDirections)
                     .disabled(event.location.isEmpty)
                     .opacity(event.location.isEmpty ? 0.45 : 1)
+                    .accessibilityIdentifier("detail.directions")
                 action(event.isArchived ? "Restore" : "Archive",
                        icon: event.isArchived ? "arrow.uturn.backward" : "archivebox.fill",
                        perform: onArchive)
@@ -131,45 +180,38 @@ struct EventDetailView: View {
             if !event.location.isEmpty {
                 if !event.notes.isEmpty { Divider() }
                 Button(action: onDirections) {
-                    Label(event.location, systemImage: "mappin.and.ellipse")
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let point = event.place.point {
+                            Map(initialPosition: .region(point.neighborhood), interactionModes: []) {
+                                Marker(event.location, coordinate: point.coordinate).tint(.red)
+                            }
+                            .id(point)
+                            .frame(height: 140)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                        if let address = event.locationAddress, address != event.location {
+                            Text(address).font(.subheadline).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        HStack(spacing: 12) {
+                            Label(event.location, systemImage: "mappin.and.ellipse")
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right.square").accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Open \(event.location) in Maps")
+                .accessibilityIdentifier("detail.location")
             }
         }
         .detailPanel()
     }
 
-    private var management: some View {
-        VStack(spacing: 4) {
-            if event.isShared {
-                Button(action: onShareCloud) {
-                    Label("Manage Sharing", systemImage: "person.2.fill")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                Divider()
-            }
-            Button(action: onTest) {
-                Label("Test Alert", systemImage: "bell.badge")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
-            if !event.isShared {
-                Divider()
-                Button(role: .destructive) { confirmDeletion = true } label: {
-                    Label("Delete Countdown", systemImage: "trash")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                .confirmationDialog("Delete this countdown and all of its memories?",
-                                    isPresented: $confirmDeletion, titleVisibility: .visible) {
-                    Button("Delete Countdown", role: .destructive, action: onDelete)
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This can’t be undone.")
-                }
-            }
-        }
-        .detailPanel()
-    }
 }
 
 extension View {
@@ -192,7 +234,7 @@ struct EventReading {
         target = event.occurrence(at: now)
         let calendar = event.eventCalendar
         let days = event.daysRemaining(at: now)
-        let day = event.businessDaysOnly ? "business day" : "day"
+        let day = "day"
         if calendar.isDate(target, inSameDayAs: now) {
             value = "Today"
             unit = ""

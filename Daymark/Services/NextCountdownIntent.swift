@@ -7,6 +7,9 @@ struct NextCountdownIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard UserDefaults.standard.object(forKey: "daymark.previews") as? Bool != false else {
+            return .result(dialog: "Open Daymark to see your countdowns.")
+        }
         let container = try DaymarkStore.makeContainer()
         let all = try container.mainContext.fetch(FetchDescriptor<CountdownEvent>(
             sortBy: [SortDescriptor(\.targetDate)]

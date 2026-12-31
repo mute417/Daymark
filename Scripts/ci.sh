@@ -11,6 +11,15 @@ xcodebuild -version
 xcodegen generate --spec project.yml
 project=(-project Daymark.xcodeproj -scheme Daymark -derivedDataPath "$out/DerivedData")
 
+if [[ -n "${DAYMARK_CUSTOM_BUNDLE:-}" ]]; then
+    [[ "$DAYMARK_CUSTOM_BUNDLE" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || { echo "Invalid bundle ID"; exit 2; }
+    project+=("DAYMARK_BUNDLE_ID=$DAYMARK_CUSTOM_BUNDLE")
+fi
+if [[ -n "${DAYMARK_CUSTOM_GROUP:-}" ]]; then
+    [[ "$DAYMARK_CUSTOM_GROUP" =~ ^group\.[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]] || { echo "Invalid App Group"; exit 2; }
+    project+=("DAYMARK_GROUP_ID=$DAYMARK_CUSTOM_GROUP")
+fi
+
 if [[ "$mode" != test ]]; then
     xcodebuild "${project[@]}" -configuration Release -destination 'generic/platform=iOS' \
         CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
@@ -18,12 +27,13 @@ if [[ "$mode" != test ]]; then
     app="$out/DerivedData/Build/Products/Release-iphoneos/Daymark.app"
     test -f "$app/Daymark"
     test -f "$app/PlugIns/DaymarkWidgetExtension.appex/DaymarkWidgetExtension"
+    test -f "$app/PlugIns/DaymarkShareExtension.appex/DaymarkShareExtension"
     test "$(plutil -extract UILaunchStoryboardName raw "$app/Info.plist")" = "LaunchScreen"
     stage=$(mktemp -d "$out/package.XXXXXX")
     mkdir "$stage/Payload"
     ditto "$app" "$stage/Payload/Daymark.app"
     ditto -c -k --norsrc --keepParent "$stage/Payload" "$out/Daymark-unsigned.ipa"
-    python3 Scripts/verify_ipa.py "$out/Daymark-unsigned.ipa" --app-only "$out/Daymark-app-only-unsigned.ipa"
+    python3 Scripts/verify_ipa.py "$out/Daymark-unsigned.ipa" --app-only "$out/Daymark-app-only-unsigned.ipa" --signing-files "$out/signing"
     echo "Packaged $out/Daymark-unsigned.ipa"
 fi
 if [[ "$mode" == build ]]; then exit 0; fi

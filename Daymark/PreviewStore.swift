@@ -8,6 +8,7 @@ import SwiftData
 enum PreviewStore {
     static func make() throws -> ModelContainer {
         let arguments = ProcessInfo.processInfo.arguments
+        UserDefaults.standard.set(arguments.contains("-appLocked"), forKey: DaymarkAccess.key)
         let gallery = arguments.contains("-daymarkGallery")
         UserDefaults.standard.set("Bar", forKey: "daymark.layout")
         UserDefaults.standard.set(gallery ? "Dark" : "Light", forKey: "daymark.themeMode")
@@ -32,14 +33,15 @@ enum PreviewStore {
             memory.event = trip
         }
 
-        let confidential = CountdownEvent(title: "Confidential meeting", targetDate: days(8))
-        confidential.location = "Hidden address"
-        confidential.isPrivate = true
-        context.insert(confidential)
+        let dinner = CountdownEvent(title: "Birthday dinner", targetDate: days(8))
+        dinner.location = "The Terrace"
+        dinner.createdAt = days(-15)
+        dinner.backgroundMode = "color"
+        dinner.accentHex = "E11D48"
+        context.insert(dinner)
 
         let launch = CountdownEvent(title: "Product Launch", targetDate: days(17))
         launch.createdAt = days(-33)
-        launch.businessDaysOnly = true
         launch.location = "TRX Exchange 106"
         launch.notificationsEnabled = true
         launch.reminderOffsets = [0, 1, 3]

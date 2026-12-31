@@ -71,18 +71,12 @@ final class CountdownDateTests: XCTestCase {
         }
     }
 
-    func testWeekdaysSkipWeekendsAndCountPastDatesWithSign() {
-        let friday = date(2025, 1, 3)
+    func testAllDaysIncludingWeekendsAndPastDates() {
         let monday = date(2025, 1, 6)
         let countdown = event(monday)
-        countdown.businessDaysOnly = true
-        XCTAssertEqual(countdown.daysRemaining(at: friday), 1)
+        XCTAssertEqual(countdown.daysRemaining(at: date(2025, 1, 3)), 3)
         XCTAssertEqual(countdown.daysRemaining(at: monday), 0)
-        XCTAssertEqual(countdown.daysRemaining(at: date(2025, 1, 20)), -10)
-        countdown.targetDate = date(2025, 1, 5)
-        XCTAssertEqual(countdown.daysRemaining(at: friday), 0)
-        countdown.targetDate = date(2025, 1, 17)
-        XCTAssertEqual(countdown.daysRemaining(at: friday), 10)
+        XCTAssertEqual(countdown.daysRemaining(at: date(2025, 1, 20)), -14)
     }
 
     func testProgressClampsAndResetsEachCycle() {
@@ -117,6 +111,7 @@ final class CountdownDateTests: XCTestCase {
         let context = ModelContext(container)
         let countdown = event(date(2025, 1, 1))
         countdown.reminderOffsets = [0, 1, 7]
+        countdown.place = EventPlace(name: "Station", point: MapPoint(latitude: 53.5, longitude: -2.25))
         context.insert(countdown)
         let memory = MemoryEntry(date: countdown.targetDate, text: "Arrived")
         context.insert(memory)
@@ -126,6 +121,7 @@ final class CountdownDateTests: XCTestCase {
         let reader = ModelContext(container)
         let fetched = try XCTUnwrap(reader.fetch(FetchDescriptor<CountdownEvent>()).first)
         XCTAssertEqual(fetched.reminderOffsets, [0, 1, 7])
+        XCTAssertEqual(fetched.place, countdown.place)
         XCTAssertEqual(fetched.memories.first?.text, "Arrived")
         reader.delete(fetched)
         try reader.save()

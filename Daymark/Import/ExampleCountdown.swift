@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 enum ExampleCountdown {
@@ -8,7 +9,8 @@ enum ExampleCountdown {
         let trip = CountdownEvent(title: "Japan Autumn Trip", targetDate: date)
         trip.timeZoneID = calendar.timeZone.identifier
         trip.shortLabel = "Japan Trip"
-        trip.location = "Tokyo Station"
+        trip.place = EventPlace(name: "Tokyo Station", point: MapPoint(latitude: 35.681236, longitude: 139.767125),
+                                address: "1 Chome Marunouchi, Chiyoda City, Tokyo 100-0005, Japan")
         if let cover = UIImage(named: "AutumnTrip")?.jpegData(compressionQuality: 0.88) {
             trip.backgroundMode = "photo"
             trip.photoData = cover
@@ -18,3 +20,4 @@ enum ExampleCountdown {
         return trip
     }
 }
+#endif

@@ -76,17 +76,7 @@ extension CountdownEvent {
         let calendar = eventCalendar
         let today = calendar.startOfDay(for: now)
         let target = calendar.startOfDay(for: occurrence(at: now))
-        let days = calendar.dateComponents([.day], from: today, to: target).day ?? 0
-        guard businessDaysOnly else { return days }
-
-        // Exclude the earlier day and include the later one. Count whole
-        // weeks arithmetically so distant anniversaries remain inexpensive.
-        let weekday = calendar.component(.weekday, from: min(today, target))
-        var count = abs(days) / 7 * 5
-        for offset in 0..<(abs(days) % 7) where (1...5).contains((weekday + offset) % 7) {
-            count += 1
-        }
-        return days < 0 ? -count : count
+        return calendar.dateComponents([.day], from: today, to: target).day ?? 0
     }
 
     func progress(at now: Date) -> Double {

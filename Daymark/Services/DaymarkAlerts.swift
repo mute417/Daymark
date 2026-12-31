@@ -41,7 +41,7 @@ struct DaymarkReminder {
         return UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
     }
 
-    static func schedule(events: [CountdownEvent], now: Date, limit: Int = 60) -> [DaymarkReminder] {
+    static func schedule(events: [CountdownEvent], now: Date, limit: Int = 60, hideTitles: Bool = false) -> [DaymarkReminder] {
         guard limit > 0 else { return [] }
         var plan: [DaymarkReminder] = []
         var seen: Set<String> = []
@@ -66,7 +66,7 @@ struct DaymarkReminder {
                     guard fire > now else { continue }
                     let reminder = DaymarkReminder(
                         eventID: event.id, fireDate: fire, offset: offset,
-                        publicTitle: event.isPrivate ? nil : event.title,
+                        publicTitle: (hideTitles || event.isPrivate) ? nil : event.title,
                         timeSensitive: event.timeSensitive
                     )
                     // Weekly "at time" and "7 days before" can coincide.
@@ -115,8 +115,9 @@ final class DaymarkAlerts {
     }
 
     func refresh(events: [CountdownEvent], enabled: Bool, requestPermission: Bool) async throws {
-        let plan = enabled ? DaymarkReminder.schedule(events: events, now: Date()) : []
-        let publicIDs = Set(events.filter { !$0.isPrivate && !$0.isArchived }.map { $0.id.uuidString })
+        let hideTitles = UserDefaults.standard.bool(forKey: DaymarkAccess.key)
+        let plan = enabled ? DaymarkReminder.schedule(events: events, now: Date(), hideTitles: hideTitles) : []
+        let publicIDs = Set(events.filter { !hideTitles && !$0.isPrivate && !$0.isArchived }.map { $0.id.uuidString })
         // Serialize edits, lifecycle callbacks and permission prompts to avoid
         // a slower old refresh restoring a reminder that was just switched off.
         let previous = pendingRefresh
@@ -132,10 +133,7 @@ final class DaymarkAlerts {
         let desired = Set(plan.map(\.identifier))
         let pending = await center.pendingNotificationRequests()
         let obsolete = pending.filter { request in
-            if request.identifier == "daymark.test",
-               let id = request.content.userInfo["eventID"] as? String {
-                return !publicIDs.contains(id) && request.content.title != "Daymark"
-            }
+            if request.identifier == "daymark.test" { return true }
             return request.identifier.hasPrefix(DaymarkReminder.prefix) && !desired.contains(request.identifier)
         }
         center.removePendingNotificationRequests(withIdentifiers: obsolete.map(\.identifier))
@@ -164,20 +162,5 @@ final class DaymarkAlerts {
             }
         }
         if let firstError { throw firstError }
-    }
-
-    func test(event: CountdownEvent?) async throws {
-        guard try await canNotify(requestPermission: true) else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "Daymark"
-        content.body = "This is a test notification."
-        content.sound = .default
-        if let event {
-            content.userInfo = ["eventID": event.id.uuidString]
-            if !event.isPrivate { content.title = event.title }
-            content.interruptionLevel = event.timeSensitive ? .timeSensitive : .active
-        }
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
-        try await center.add(UNNotificationRequest(identifier: "daymark.test", content: content, trigger: trigger))
     }
 }

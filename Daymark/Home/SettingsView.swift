@@ -14,12 +14,12 @@ enum ThemeMode: String, CaseIterable {
 
 struct SettingsView: View {
     let events: [CountdownEvent]
-    let split: Bool
-    let lock: () -> Void
-    let test: () -> Void
     @Binding var alertsEnabled: Bool
+    let share: (CountdownEvent) -> Void
+    @EnvironmentObject private var access: DaymarkAccess
     @AppStorage("daymark.themeMode") private var theme: ThemeMode = .system
-    @State private var widgets: [String] = []
+    @AppStorage("daymark.previews") private var previews = true
+    @State private var checkWidget = false
 
     var body: some View {
         Form {
@@ -31,68 +31,99 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
-            Section("Siri & Smart Auto-Widget") {
-                TimelineView(.periodic(from: .now, by: 60)) { tick in
-                    if let event = DaymarkStore.publicAgenda(events, at: tick.date).first {
-                        Label {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(event.title).font(.headline)
-                                Text(EventReading(event, at: tick.date).date)
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        } icon: { Image(systemName: event.motif) }
-                    } else {
-                        Text("No upcoming public events").foregroundStyle(.secondary)
-                    }
+            Section {
+                Toggle(isOn: Binding(get: { access.session.enabled }, set: access.setEnabled)) {
+                    Label("Lock with \(DeviceLock.methodName)",
+                          systemImage: DeviceLock.methodName == "Face ID" ? "faceid" : "lock.fill")
                 }
-                Text("Ask Siri “What’s next in Daymark?”")
-                LabeledContent("Active widgets", value: widgets.isEmpty ? "None" : widgets.joined(separator: ", "))
-                if DaymarkStore.hasSharedContainer {
-                    Text("Add Daymark to your Home or Lock Screen. The small widget also fits StandBy and compatible CarPlay displays.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    Label("This build uses local storage. Widgets need an App Group.", systemImage: "info.circle")
-                        .font(.footnote)
+                .accessibilityIdentifier("settings.lock")
+                .disabled(access.session.attempt != nil)
+                if let error = access.error {
+                    Text(error).font(.footnote).foregroundStyle(.red)
                 }
+            } header: { Text("Privacy") } footer: {
+                Text("Unlock at launch and after locking your device. Switching apps keeps Daymark unlocked. Reminder titles are hidden while app lock is enabled.")
+            }
+            Section {
+                Toggle(isOn: $previews) {
+                    Label("Show in Widgets & Siri", systemImage: "rectangle.3.group.fill")
+                }
+                Button {
+                    NotificationCenter.default.post(name: .daymarkRefreshWidgets, object: nil)
+                    checkWidget = true
+                } label: {
+                    Label("Refresh Widgets", systemImage: "arrow.clockwise")
+                }
+                .alert(DaymarkStore.hasSharedContainer ? "Refresh requested" : "Automatic widgets unavailable",
+                       isPresented: $checkWidget) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(DaymarkStore.hasSharedContainer
+                         ? "WidgetKit will update your widgets. Check that Show in Widgets & Siri is on."
+                         : "For automatic updates, sign the app and extensions with the same App Group (\(DaymarkStore.groupID)). If the widget is installed, you can also add a Custom Countdown widget and set its date manually.")
+                }
+            } header: { Text("Widgets & Siri") } footer: {
+                Text("Show your next countdown outside the app, even when Daymark is locked.")
+            }
+            Section("Sharing") {
+                NavigationLink {
+                    CloudSharingSettings(events: events, share: share)
+                } label: {
+                    Label("Share with iCloud", systemImage: "icloud.fill")
+                }
+                .accessibilityIdentifier("settings.icloud")
             }
             Section("Notifications") {
-                Toggle("Local Alerts", isOn: $alertsEnabled)
-                Button("Send Test Notification", action: test).disabled(!alertsEnabled)
+                Toggle(isOn: $alertsEnabled) { Label("Local Alerts", systemImage: "bell.fill") }
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     Link("Open System Settings", destination: url)
                 }
-            }
-            Section {
-                Button(action: lock) {
-                    Label("Lock All Private Events", systemImage: "lock.fill")
-                }
-            } header: { Text("Privacy") } footer: {
-                Text("Private events lock when Daymark goes into the background. They never appear in Siri or widgets.")
-            }
-            Section("Display") {
-                LabeledContent("Navigation", value: split ? "Side by side" : "Single column")
-                LabeledContent("Grid", value: "Two equal columns")
-                Text("Daymark follows the available window size when you rotate, resize, or unfold your device.")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .contentMargins(.bottom, 86, for: .scrollContent)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            WidgetCenter.shared.getCurrentConfigurations { result in
-                guard case let .success(configurations) = result else { return }
-                let names = configurations.filter { $0.kind == "Daymark" }.map { info -> String in
-                    switch info.family {
-                    case .accessoryInline, .accessoryCircular, .accessoryRectangular: return "Lock Screen"
-                    case .systemSmall: return "Small"
-                    case .systemMedium: return "Medium"
-                    case .systemLarge: return "Large"
-                    default: return "Extra large"
+    }
+}
+
+private struct CloudSharingSettings: View {
+    let events: [CountdownEvent]
+    let share: (CountdownEvent) -> Void
+    @State private var choice: CountdownEvent?
+
+    var body: some View {
+        let eligible = events.filter { !$0.isPrivate && (!$0.isArchived || $0.isShared) }
+        List {
+            Section {
+                if eligible.isEmpty { Text("Add a countdown to invite someone.").foregroundStyle(.secondary) }
+                ForEach(eligible) { event in
+                    Button {
+                        if event.isShared { share(event) } else { choice = event }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: event.isShared ? "person.2.fill" : "person.badge.plus")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(event.title).font(.headline).foregroundStyle(.primary)
+                                Text(event.isShared ? "Manage sharing" : "Invite viewers")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
-                Task { @MainActor in widgets = Set(names).sorted() }
+            } footer: {
+                Text("Only invited people can view a shared countdown. Your notes, photos, videos, memories and reminders stay private.")
             }
+        }
+        .contentMargins(.bottom, 86, for: .scrollContent)
+        .navigationTitle("Share with iCloud")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Share this countdown?", isPresented: Binding(
+            get: { choice != nil }, set: { if !$0 { choice = nil } }
+        ), presenting: choice) { item in
+            Button("Choose People") { share(item) }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text("People you invite can see “\(item.title)”, its short label, schedule, time zone, calendar and location including the exact pin.")
         }
     }
 }

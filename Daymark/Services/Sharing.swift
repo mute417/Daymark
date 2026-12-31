@@ -1,4 +1,5 @@
 import CloudKit
+import CoreLocation
 import SwiftData
 import SwiftUI
 
@@ -45,8 +46,13 @@ enum DaymarkSharing {
         record["recurrence"] = event.recurrence as NSString
         record["timeZoneID"] = event.timeZoneID as NSString
         record["calendarSystem"] = event.calendarSystem as NSString
-        record["businessDays"] = NSNumber(value: event.businessDaysOnly)
         record["location"] = event.location as NSString
+        record["address"] = event.locationAddress as NSString?
+        if let point = event.place.point {
+            record["pin"] = CLLocation(latitude: point.latitude, longitude: point.longitude)
+        } else {
+            record["pin"] = nil
+        }
     }
 
     private static func read(_ record: CKRecord, into event: CountdownEvent) throws {
@@ -62,8 +68,8 @@ enum DaymarkSharing {
         event.recurrence = record["recurrence"] as? String ?? "once"
         event.timeZoneID = record["timeZoneID"] as? String ?? TimeZone.current.identifier
         event.calendarSystem = record["calendarSystem"] as? String ?? "gregorian"
-        event.businessDaysOnly = (record["businessDays"] as? NSNumber)?.boolValue ?? false
-        event.location = record["location"] as? String ?? ""
+        let pin = (record["pin"] as? CLLocation).flatMap { MapPoint($0.coordinate) }
+        event.place = EventPlace(name: record["location"] as? String ?? "", point: pin, address: record["address"] as? String)
     }
 
     static func prepare(_ event: CountdownEvent) async throws -> CloudInvitation {

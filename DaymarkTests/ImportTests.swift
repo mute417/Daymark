@@ -10,17 +10,19 @@ final class ImportTests: XCTestCase {
         let trip = CountdownEvent(title: "Tokyo, Japan; " + String(repeating: "東京🗼", count: 12), targetDate: start)
         trip.notes = "Line one\nSUMMARY:Line two\\n"
         trip.timeZoneID = tokyo.identifier
-        trip.location = "Tokyo Station, Exit 2"
+        trip.place = EventPlace(name: "Tokyo Station, Exit 2", point: MapPoint(latitude: 35.681236, longitude: 139.767125))
         let flight = CountdownEvent(title: "Departure", targetDate: start)
         flight.allDay = false
         let output = CalendarFile(events: [trip, flight], now: start).contents()
         XCTAssertTrue(output.contains("DTSTART;VALUE=DATE:20270209\r\n"))
         XCTAssertTrue(output.contains("DTSTART:20270208T150000Z\r\n"))
+        XCTAssertTrue(output.contains("GEO:35.681236;139.767125\r\n"))
         XCTAssertTrue(output.components(separatedBy: "\r\n").allSatisfy { $0.utf8.count <= 75 })
         let parsed = CalendarFile.parse(output, localZone: tokyo)
         XCTAssertEqual(parsed.count, 2)
         XCTAssertEqual(parsed.first?.title, trip.title)
         XCTAssertEqual(parsed.first?.location, trip.location)
+        XCTAssertEqual(parsed.first?.point, trip.place.point)
         XCTAssertEqual(parsed.first?.notes, trip.notes)
         XCTAssertEqual(parsed.first?.date, start)
         XCTAssertEqual(parsed.last?.date, start)
@@ -63,10 +65,16 @@ final class ImportTests: XCTestCase {
         context.insert(existing)
         let trip = CountdownEvent(title: "Trip", targetDate: .now)
         trip.memories = [MemoryEntry(date: .now, text: "Booked flights")]
+        trip.memories.first?.photoData = Data([2, 4, 6])
+        trip.memories.first?.videoData = Data([3, 5, 7])
+        trip.memories.first?.videoExtension = "mp4"
+        trip.memories.first?.videoPoster = Data([9, 9])
+        trip.photoZoom = 2.25
         trip.isPrivate = true
         trip.isPinned = true
         trip.reminderOffsets = [0, 1, 7]
         trip.photoData = Data([1, 2, 3])
+        trip.place = EventPlace(name: "Entrance", point: MapPoint(latitude: 40.712, longitude: -74.006), address: "Park Row, New York, NY")
         let reserved = CountdownEvent(title: "Already unlocked", targetDate: .now)
         let shared = CountdownEvent(title: "Shared", targetDate: .now)
         shared.isShared = true
@@ -88,6 +96,14 @@ final class ImportTests: XCTestCase {
         XCTAssertFalse(copy.isPinned)
         XCTAssertEqual(copy.memories.first?.text, "Booked flights")
         XCTAssertEqual(copy.photoData, trip.photoData)
+        XCTAssertEqual(copy.photoZoom, trip.photoZoom)
+        XCTAssertEqual(copy.memories.first?.photoData, Data([2, 4, 6]))
+        XCTAssertEqual(copy.memories.first?.videoData, Data([3, 5, 7]))
+        XCTAssertEqual(copy.memories.first?.videoExtension, "mp4")
+        XCTAssertEqual(copy.memories.first?.videoPoster, Data([9, 9]))
+        XCTAssertEqual(MemoryMedia.all(for: copy).count, 3)
+        XCTAssertEqual(MemoryMedia.fileExtension("../../invalid"), "mov")
+        XCTAssertEqual(copy.place, trip.place)
         XCTAssertEqual(copy.reminderOffsets, [0, 1, 7])
         let local = try XCTUnwrap(results.first { $0.id == shared.id })
         XCTAssertNil(local.sharedOwner)

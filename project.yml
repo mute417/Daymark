@@ -12,8 +12,8 @@ settings:
     # Xcode's Swift 5 language mode also covers the 5.10 toolchain.
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "2"
     DAYMARK_BUNDLE_ID: com.daymark.app
     DAYMARK_GROUP_ID: group.$(DAYMARK_BUNDLE_ID)
     DAYMARK_CLOUD_ID: iCloud.$(DAYMARK_BUNDLE_ID)
@@ -33,6 +33,8 @@ targets:
     dependencies:
       - target: DaymarkWidgetExtension
         embed: true
+      - target: DaymarkShareExtension
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DAYMARK_BUNDLE_ID)
@@ -46,12 +48,29 @@ targets:
     sources:
       - path: DaymarkWidgetExtension
         excludes: [Config]
-      - Shared
+      - path: Shared
+        excludes: [ImportInbox.swift, IncomingText.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(DAYMARK_BUNDLE_ID).widgets
         INFOPLIST_FILE: DaymarkWidgetExtension/Config/Info.plist
         CODE_SIGN_ENTITLEMENTS: DaymarkWidgetExtension/Config/Widget.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+  DaymarkShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DaymarkShareExtension
+        excludes: [Config]
+      - Shared/DaymarkGroup.swift
+      - Shared/ImportInbox.swift
+      - Shared/IncomingText.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DAYMARK_BUNDLE_ID).share
+        INFOPLIST_FILE: DaymarkShareExtension/Config/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DaymarkShareExtension/Config/Share.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
   DaymarkTests:

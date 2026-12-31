@@ -10,21 +10,22 @@ struct WidgetCountdown: Identifiable {
     let dateLabel: String
     let days: Int
     let isToday: Bool
-    let business: Bool
     let timerEnd: Date?
     let progress: Double
     let colors: [Color]
     let symbol: String
 
-    var url: URL? { URL(string: "daymark://event/\(id.uuidString)") }
+    let manual: Bool
+    var url: URL? { manual ? nil : URL(string: "daymark://event/\(id.uuidString)") }
     var compactTitle: String { shortLabel.isEmpty ? title : shortLabel }
     var compactValue: String { isToday ? "Today" : "\(days)d" }
     var unit: String {
-        if business { return days == 1 ? "biz day left" : "biz days left" }
+        if days < 0 { return days == -1 ? "day ago" : "days ago" }
         return days == 1 ? "day left" : "days left"
     }
 
-    init(_ event: CountdownEvent, at date: Date) {
+    init(_ event: CountdownEvent, at date: Date, manual: Bool = false) {
+        self.manual = manual
         let target = event.occurrence(at: date)
         let calendar = event.eventCalendar
         let formatter = DateFormatter()
@@ -37,7 +38,6 @@ struct WidgetCountdown: Identifiable {
         dateLabel = formatter.string(from: target)
         days = event.daysRemaining(at: date)
         isToday = event.allDay && calendar.isDate(target, inSameDayAs: date)
-        business = event.businessDaysOnly
         timerEnd = !event.allDay && target > date && target.timeIntervalSince(date) <= 86_400 ? target : nil
         progress = event.progress(at: date)
         colors = event.palette
@@ -74,17 +74,15 @@ struct DaymarkProvider: TimelineProvider {
     }
 
     private func entries(start: Date, limit: Int) -> [DaymarkEntry] {
-        guard DaymarkStore.hasSharedContainer else {
-            return [DaymarkEntry(date: start, items: [], message: "Connect the Daymark App Group to show countdowns.")]
+        guard let url = WidgetFeed.url else {
+            return [DaymarkEntry(date: start, items: [], message: "Add a Custom Countdown widget to choose a date without an App Group.")]
         }
         do {
-            let container = try DaymarkStore.makeContainer()
-            let context = ModelContext(container)
-            let descriptor = FetchDescriptor<CountdownEvent>(
-                predicate: #Predicate { !$0.isPrivate && !$0.isArchived },
-                sortBy: [SortDescriptor(\CountdownEvent.targetDate)]
-            )
-            let publicEvents = try context.fetch(descriptor)
+            let feed = try WidgetFeed.read(from: url)
+            guard feed.enabled else {
+                return [DaymarkEntry(date: start, items: [], message: "Enable Widgets & Siri in Daymark Settings.")]
+            }
+            let publicEvents = feed.items.map { $0.event() }
             let horizon = start.addingTimeInterval(36 * 3600)
             var timeline: [DaymarkEntry] = []
             var date = start

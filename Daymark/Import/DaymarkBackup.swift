@@ -8,10 +8,11 @@ struct DaymarkBackup: Codable, Transferable {
     private let version: Int
     private let records: [Record]
     var count: Int { records.count }
+    var containsPrivateEvents: Bool { records.contains { $0.isPrivate } }
 
     @MainActor
     init(events: [CountdownEvent]) {
-        version = 1
+        version = 2
         records = events.map { Record($0) }
     }
 
@@ -31,16 +32,16 @@ struct DaymarkBackup: Codable, Transferable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let backup = try? decoder.decode(Self.self, from: data),
-              backup.version == 1, backup.records.allSatisfy(\.valid) else {
+              (1...2).contains(backup.version), backup.records.allSatisfy(\.valid) else {
             throw ImportFailure.invalidBackup
         }
         return backup
     }
 
     @MainActor
-    func restore(in context: ModelContext, excluding unlockedIDs: Set<UUID>) throws -> Int {
+    func restore(in context: ModelContext, excluding reservedIDs: Set<UUID> = []) throws -> Int {
         let current = try context.fetch(FetchDescriptor<CountdownEvent>(sortBy: [SortDescriptor(\.targetDate)]))
-        var seen = unlockedIDs.union(current.map(\.id))
+        var seen = reservedIDs.union(current.map(\.id))
         var hasHero = current.contains { $0.isPinned && !$0.isArchived }
         let additions = records.filter { seen.insert($0.id).inserted }
         guard !additions.isEmpty else { return 0 }
@@ -54,6 +55,10 @@ struct DaymarkBackup: Codable, Transferable {
                     context.insert(event)
                     for note in record.memories {
                         let entry = MemoryEntry(date: note.date, text: note.text)
+                        entry.photoData = note.photoData
+                        entry.videoData = note.videoData
+                        entry.videoExtension = note.videoData == nil ? nil : MemoryMedia.fileExtension(note.videoExtension)
+                        entry.videoPoster = note.videoPoster
                         context.insert(entry)
                         entry.event = event
                     }
@@ -69,6 +74,8 @@ struct DaymarkBackup: Codable, Transferable {
     private struct Memory: Codable, Sendable {
         let date: Date
         let text: String
+        let photoData, videoData, videoPoster: Data?
+        let videoExtension: String?
     }
 
     private struct Record: Codable, Sendable {
@@ -77,8 +84,12 @@ struct DaymarkBackup: Codable, Transferable {
         let targetDate, createdAt: Date
         let archivedDate: Date?
         let recurrence, timeZoneID, calendarSystem: String
-        let allDay, businessDaysOnly: Bool
+        let allDay: Bool
+        let locationAddress: String?
+        let photoZoom: Double?
         let location, backgroundMode, accentHex: String
+        let latitude: Double?
+        let longitude: Double?
         let photoData: Data?
         let photoFocalX, photoFocalY: Double
         let notificationsEnabled, timeSensitive: Bool
@@ -92,6 +103,8 @@ struct DaymarkBackup: Codable, Transferable {
                 && ["gregorian", "chinese", "islamic", "indian"].contains(calendarSystem)
                 && ["auto", "color", "photo"].contains(backgroundMode)
                 && (0...1).contains(photoFocalX) && (0...1).contains(photoFocalY)
+                && (1...6).contains(photoZoom ?? 1)
+                && ((latitude == nil && longitude == nil) || MapPoint(latitude: latitude, longitude: longitude) != nil)
                 && Set(reminderOffsets).isSubset(of: [0, 1, 3, 7, 30])
         }
 
@@ -108,8 +121,11 @@ struct DaymarkBackup: Codable, Transferable {
             timeZoneID = event.timeZoneID
             calendarSystem = event.calendarSystem
             allDay = event.allDay
-            businessDaysOnly = event.businessDaysOnly
+            photoZoom = event.photoZoom
+            locationAddress = event.locationAddress
             location = event.location
+            latitude = event.latitude
+            longitude = event.longitude
             backgroundMode = event.backgroundMode
             accentHex = event.accentHex
             photoData = event.photoData
@@ -121,7 +137,10 @@ struct DaymarkBackup: Codable, Transferable {
             isPrivate = event.isPrivate
             isArchived = event.isArchived
             isPinned = event.isPinned
-            memories = event.memories.map { Memory(date: $0.date, text: $0.text) }
+            memories = event.memories.map {
+                Memory(date: $0.date, text: $0.text, photoData: $0.photoData, videoData: $0.videoData,
+                       videoPoster: $0.videoPoster, videoExtension: $0.videoExtension)
+            }
         }
 
         @MainActor
@@ -136,8 +155,8 @@ struct DaymarkBackup: Codable, Transferable {
             item.timeZoneID = timeZoneID
             item.calendarSystem = calendarSystem
             item.allDay = allDay
-            item.businessDaysOnly = businessDaysOnly
-            item.location = location
+            item.photoZoom = photoZoom
+            item.place = EventPlace(name: location, point: MapPoint(latitude: latitude, longitude: longitude), address: locationAddress)
             item.backgroundMode = backgroundMode
             item.accentHex = accentHex
             item.photoData = photoData

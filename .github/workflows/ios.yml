@@ -4,6 +4,15 @@ name: Daymark iOS
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "App identifier for your signing team, e.g. com.example.daymark"
+        required: false
+        type: string
+      app_group:
+        description: "Registered App Group, defaults to group.<app identifier>"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -29,7 +38,7 @@ jobs:
             family: iPhone
             package: true
             suffix: -xcode27
-          - runner: macos-15
+          - runner: macos-15-intel
             label: iPad mini
             family: iPad
             package: false
@@ -39,13 +48,16 @@ jobs:
             family: iPad
             package: false
             suffix: -ipad-pro
-          - runner: macos-15
+          - runner: macos-15-intel
             label: iPhone SE
             family: iPhoneSE
             package: false
             suffix: -iphone-se
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      DAYMARK_CUSTOM_BUNDLE: ${{ inputs.bundle_id }}
+      DAYMARK_CUSTOM_GROUP: ${{ inputs.app_group }}
     defaults:
       run:
         shell: bash
@@ -82,6 +94,7 @@ jobs:
           path: |
             build/Daymark-unsigned.ipa
             build/Daymark-app-only-unsigned.ipa
+            build/signing/
           if-no-files-found: error
           compression-level: 0
 
@@ -91,11 +104,23 @@ jobs:
         run: bash Scripts/ci.sh test 2>&1 | tee build/logs/tests.log
 
       - name: Upload simulator screenshots
+        id: screenshots
+        continue-on-error: true
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: Daymark-screenshots${{ matrix.suffix }}
           path: build/screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Retry simulator screenshot upload
+        if: always() && steps.screenshots.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Daymark-screenshots${{ matrix.suffix }}
+          path: build/screenshots/
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 14
 

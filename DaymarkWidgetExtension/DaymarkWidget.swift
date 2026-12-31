@@ -1,9 +1,17 @@
 import SwiftUI
 import WidgetKit
+import AppIntents
 
 @main
+struct DaymarkWidgets: WidgetBundle {
+    var body: some Widget {
+        DaymarkWidget()
+        CustomCountdownWidget()
+    }
+}
+
 struct DaymarkWidget: Widget {
-    private var families: [WidgetFamily] {
+    static var families: [WidgetFamily] {
         var result: [WidgetFamily] = [
             .systemSmall, .systemMedium, .systemLarge, .systemExtraLarge,
             .accessoryInline, .accessoryCircular, .accessoryRectangular
@@ -25,7 +33,7 @@ struct DaymarkWidget: Widget {
         }
         .configurationDisplayName("Next countdown")
         .description("Follow your soonest public countdown and see what comes next.")
-        .supportedFamilies(families)
+        .supportedFamilies(Self.families)
     }
 }
 
@@ -91,7 +99,7 @@ private struct CountdownWidgetView: View {
                 } else if item.isToday {
                     Text("Today").font(.subheadline)
                 } else {
-                    Text("\(item.days) \(item.unit)").font(.subheadline)
+                    Text("\(abs(item.days)) \(item.unit)").font(.subheadline)
                 }
             }
             .lineLimit(1)
@@ -121,7 +129,7 @@ private struct CountdownWidgetView: View {
                     .monospacedDigit()
                 Text("remaining").font(.subheadline.weight(.medium))
             } else {
-                Text(item.isToday ? "Today" : String(item.days))
+                Text(item.isToday ? "Today" : String(abs(item.days)))
                     .font(.system(size: size, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 if !item.isToday { Text(item.unit).font(.subheadline.weight(.medium)) }
@@ -157,7 +165,7 @@ private struct CountdownWidgetView: View {
             }
             Text(item.title).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.7)
             Text(item.dateLabel).font(.subheadline).opacity(0.85)
-            ProgressView(value: item.progress).tint(foreground)
+            if !item.manual { ProgressView(value: item.progress).tint(foreground) }
             Spacer(minLength: 4)
             ForEach(entry.items.dropFirst()) { other in
                 if let url = other.url {
@@ -174,5 +182,54 @@ private struct CountdownWidgetView: View {
                 }
             }
         }
+    }
+}
+
+/// A manually configured widget is available even to signers that can install
+/// extensions but cannot provision a shared App Group.
+struct CustomDateIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Custom Countdown"
+    static var description = IntentDescription("Pick a title and day for this widget.")
+    @Parameter(title: "Title") var name: String?
+    @Parameter(title: "Date") var target: Date?
+}
+
+struct CustomDateProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> DaymarkEntry {
+        let date = Date()
+        return entry(name: "My birthday", target: date.addingTimeInterval(12 * 86400), now: date)
+    }
+
+    func snapshot(for configuration: CustomDateIntent, in context: Context) async -> DaymarkEntry {
+        if context.isPreview { return placeholder(in: context) }
+        return entry(name: configuration.name, target: configuration.target, now: .now)
+    }
+
+    func timeline(for configuration: CustomDateIntent, in context: Context) async -> Timeline<DaymarkEntry> {
+        let now = Date()
+        let item = entry(name: configuration.name, target: configuration.target, now: now)
+        let next = Calendar.current.dateInterval(of: .day, for: now)?.end ?? now.addingTimeInterval(3600)
+        return Timeline(entries: [item], policy: .after(next))
+    }
+
+    private func entry(name: String?, target: Date?, now: Date) -> DaymarkEntry {
+        guard let target else {
+            return DaymarkEntry(date: now, items: [], message: "Touch and hold, then choose Edit Widget to set a date.")
+        }
+        let label = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let event = CountdownEvent(title: label.isEmpty ? "Countdown" : label, targetDate: target)
+        event.createdAt = now
+        return DaymarkEntry(date: now, items: [WidgetCountdown(event, at: now, manual: true)])
+    }
+}
+
+struct CustomCountdownWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "DaymarkManual", intent: CustomDateIntent.self, provider: CustomDateProvider()) { entry in
+            CountdownWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Custom Countdown")
+        .description("Choose a title and date directly in the widget. Works independently of the app.")
+        .supportedFamilies(DaymarkWidget.families)
     }
 }

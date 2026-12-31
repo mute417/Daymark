@@ -12,14 +12,20 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def verify(path):
+def verify(path, signing_files=None):
     app = "Payload/Daymark.app/"
     widget = app + "PlugIns/DaymarkWidgetExtension.appex/"
+    share = app + "PlugIns/DaymarkShareExtension.appex/"
     with zipfile.ZipFile(path) as package:
         require(package.testzip() is None, "Damaged IPA")
         app_info = plistlib.loads(package.read(app + "Info.plist"))
         widget_info = plistlib.loads(package.read(widget + "Info.plist"))
-        for prefix, info in [(app, app_info), (widget, widget_info)]:
+        share_info = plistlib.loads(package.read(share + "Info.plist"))
+        group = app_info["DaymarkAppGroup"]
+        require(group.startswith("group.") and "$(" not in group, "Invalid App Group")
+        for prefix, info in [(app, app_info), (widget, widget_info), (share, share_info)]:
+            require(info["DaymarkAppGroup"] == group, "Mismatched storage group")
+            require(info["CFBundleVersion"] == app_info["CFBundleVersion"], "Version mismatch")
             name = info["CFBundleExecutable"]
             with package.open(prefix + name) as binary:
                 magic, arch = struct.unpack("<II", binary.read(8))
@@ -33,15 +39,39 @@ def verify(path):
                 "Widget and app bundle IDs do not match")
         require(widget_info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension",
                 "Missing WidgetKit registration")
-        require(widget_info["DaymarkAppGroup"] == app_info["DaymarkAppGroup"], "Mismatched storage groups")
+        require(share_info["CFBundleIdentifier"] == app_info["CFBundleIdentifier"] + ".share",
+                "Share extension and app bundle IDs do not match")
+        require(share_info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.share-services",
+                "Missing share extension registration")
+        require(share_info["NSExtension"]["NSExtensionPrincipalClass"].endswith(".ShareViewController"),
+                "Invalid share view controller")
+        print("Shared App Group:", group)
+        if signing_files:
+            write_entitlements(signing_files, group, app_info["DaymarkCloudContainer"])
         require(app_info["UILaunchStoryboardName"] == "LaunchScreen", "Missing launch setting")
         require(any("LaunchScreen.storyboardc/" in name for name in package.namelist()),
                 "Missing compiled launch screen")
         require(app + "Assets.car" in package.namelist(), "Missing compiled assets")
         require(app_info.get("NSFaceIDUsageDescription"), "Missing authentication prompt")
+        require(app_info.get("NSPhotoLibraryAddUsageDescription"), "Missing Photos prompt")
+        require(app_info.get("NSLocationWhenInUseUsageDescription"), "Missing location prompt")
         require(app_info.get("NSCalendarsFullAccessUsageDescription"), "Missing Calendar prompt")
         require(app_info.get("NSRemindersFullAccessUsageDescription"), "Missing Reminders prompt")
         print("Verified", path.name)
+
+
+def write_entitlements(directory, group, cloud_id):
+    """Provide the exact capability requests for each target to the final signer."""
+    directory.mkdir(parents=True, exist_ok=True)
+    root = Path(__file__).resolve().parents[1]
+    for filename in ["Daymark/Config/Daymark.entitlements", "DaymarkWidgetExtension/Config/Widget.entitlements",
+                     "DaymarkShareExtension/Config/Share.entitlements"]:
+        path = root / filename
+        contents = path.read_text().replace("$(DAYMARK_GROUP_ID)", group).replace("$(DAYMARK_CLOUD_ID)", cloud_id)
+        values = plistlib.loads(contents.encode())
+        require(values.get("com.apple.security.application-groups") == [group], f"{path.name} missing App Group")
+        require("$(" not in contents, f"Unexpanded setting in {path.name}")
+        (directory / path.name).write_bytes(plistlib.dumps(values))
 
 
 def app_only(source, destination):
@@ -63,7 +93,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, nargs="?", default=Path("build/Daymark-unsigned.ipa"))
     parser.add_argument("--app-only", type=Path, metavar="OUTPUT")
+    parser.add_argument("--signing-files", type=Path, metavar="DIRECTORY")
     args = parser.parse_args()
-    verify(args.path)
+    verify(args.path, args.signing_files)
     if args.app_only:
         app_only(args.path, args.app_only)

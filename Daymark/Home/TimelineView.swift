@@ -14,7 +14,6 @@ private enum TimelineLayout: String, CaseIterable {
 
 struct HomeTimeline: View {
     let events: [CountdownEvent]
-    let unlockedIDs: Set<UUID>
     let highlightedID: UUID?
     @Binding var memories: Bool
     let add: () -> Void
@@ -156,8 +155,7 @@ struct HomeTimeline: View {
     }
 
     private func card(_ event: CountdownEvent, _ format: CardFormat, at date: Date) -> some View {
-        CountdownCard(event: event, now: date, format: format,
-                      locked: event.isPrivate && !unlockedIDs.contains(event.id)) {
+        CountdownCard(event: event, now: date, format: format) {
             action(event, $0)
         }
         .overlay {
