@@ -341,7 +341,7 @@ struct LocationPickerView: View {
 
 /// A single position fix, only after a deliberate tap on My Location.
 @MainActor
-private final class PinLocator: NSObject, ObservableObject, CLLocationManagerDelegate {
+private final class PinLocator: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     @Published private(set) var result: MapPoint?
     @Published private(set) var fetching = false
     @Published var error: String?

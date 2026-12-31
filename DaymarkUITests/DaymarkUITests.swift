@@ -25,10 +25,64 @@ final class DaymarkUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         app.terminate()
-        app.launchArguments = ["-daymarkUITest", "-daymarkGallery", "-appLocked"]
+        app.launchArguments = ["-daymarkUITest", "-daymarkGallery", "-appLocked", "-oneAuthentication"]
         app.launch()
         XCTAssertTrue(app.buttons["timeline.event"].firstMatch.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["access.unlock"].firstMatch.exists)
+        // A second prompt is denied in this test. An ordinary trip to the
+        // Home Screen must therefore return directly to the timeline.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["timeline.event"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["access.unlock"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testFramePhotoAndMemoryControls() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-daymarkUITest", "-daymarkGallery"]
+        app.launch()
+        let card = app.buttons.matching(NSPredicate(format: "identifier == 'timeline.event' AND label BEGINSWITH 'Japan Autumn Trip'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        card.tap()
+        let edit = app.buttons["detail.edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 12))
+        edit.tap()
+        XCTAssertTrue(app.textFields["editor.title"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.switches["Business Days Only"].exists)
+        let frame = app.buttons["editor.frame"].firstMatch
+        scrollEditor(app, to: frame)
+        XCTAssertTrue(frame.isHittable)
+        frame.tap()
+        let zoom = app.buttons["crop.zoomIn"].firstMatch
+        XCTAssertTrue(zoom.waitForExistence(timeout: 15))
+        zoom.tap()
+        let crop = XCTAttachment(screenshot: app.screenshot())
+        crop.name = "18 Frame photo"
+        crop.lifetime = .keepAlways
+        add(crop)
+        app.buttons["crop.done"].firstMatch.tap()
+        let save = app.buttons["editor.save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        save.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 12))
+        let memory = app.buttons["memory.add"].firstMatch
+        for _ in 0..<5 {
+            if memory.exists && memory.isHittable && memory.frame.midY < app.frame.height * 0.85 { break }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.78))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.43))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(memory.isHittable)
+        memory.tap()
+        XCTAssertTrue(app.buttons["memory.photo"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["memory.video"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["memory.save"].firstMatch.isEnabled)
+        let media = XCTAttachment(screenshot: app.screenshot())
+        media.name = "19 Memory attachments"
+        media.lifetime = .keepAlways
+        add(media)
     }
 
     @MainActor

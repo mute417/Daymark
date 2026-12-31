@@ -128,8 +128,11 @@ struct EventEditorView: View {
                     EditorTextField("Title", prompt: "Countdown name", text: $draft.title)
                         .accessibilityIdentifier("editor.title")
                     EditorTextField("Short CarPlay Label", prompt: "Optional", text: $draft.shortLabel)
-                    TextField("Notes", text: $draft.notes, axis: .vertical)
-                        .lineLimit(1...6)
+                    HStack(alignment: .top) {
+                        TextField("Notes", text: $draft.notes, axis: .vertical)
+                            .lineLimit(1...6).frame(minHeight: 44)
+                        NoteImportButton(text: $draft.notes)
+                    }
                 }
                 schedule
                 reminders

@@ -8,7 +8,7 @@ final class ShareViewController: UIViewController {
         super.viewDidLoad()
         let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
         let host = UIHostingController(rootView: ShareImportView(items: items) { [weak self] in
-            self?.extensionContext?.completeRequest(returningItems: nil)
+            self?.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
         })
         addChild(host)
         view.addSubview(host.view)
@@ -35,7 +35,7 @@ private struct ShareImportView: View {
             Form {
                 if loading { ProgressView("Reading selection…") }
                 if let error { Text(error).foregroundStyle(.secondary) }
-                if !loading && !text.isEmpty {
+                if !loading && (error == nil || !text.isEmpty) {
                     Section {
                         TextEditor(text: $text).frame(minHeight: 180).font(.body)
                     } header: { Text("Shared text") } footer: {

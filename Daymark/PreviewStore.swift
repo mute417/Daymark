@@ -29,6 +29,7 @@ enum PreviewStore {
         context.insert(trip)
         for (offset, text) in [(-35, "Booked flights"), (-15, "Hotel confirmed"), (-3, "Itinerary ready")] {
             let memory = MemoryEntry(date: days(offset), text: text)
+            if offset == -3 { memory.photoData = trip.photoData }
             context.insert(memory)
             memory.event = trip
         }

@@ -70,41 +70,44 @@ struct PhotoFrameEditor: View {
     }
 
     private func frame(_ size: CGSize) -> some View {
-        let live = crop.adjusted(source: request.image.size, frame: size, drag: drag, scale: scale)
-        return FramedImage(image: request.image, crop: live)
-            .frame(width: size.width, height: size.height)
-            .overlay {
-                Canvas { context, bounds in
-                    var grid = Path()
-                    for i in 1...2 {
-                        let x = bounds.width * CGFloat(i) / 3
-                        let y = bounds.height * CGFloat(i) / 3
-                        grid.move(to: CGPoint(x: x, y: 0))
-                        grid.addLine(to: CGPoint(x: x, y: bounds.height))
-                        grid.move(to: CGPoint(x: 0, y: y))
-                        grid.addLine(to: CGPoint(x: bounds.width, y: y))
-                    }
-                    context.stroke(grid, with: .color(.white.opacity(0.54)), lineWidth: 0.7)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.white, lineWidth: 2) }
-            .contentShape(Rectangle())
-            .gesture(DragGesture()
-                .updating($drag) { value, state, _ in state = value.translation }
-                .onEnded { value in crop = crop.adjusted(source: request.image.size, frame: size, drag: value.translation) })
-            .simultaneousGesture(MagnifyGesture()
-                .updating($scale) { value, state, _ in state = value.magnification }
-                .onEnded { value in crop = crop.adjusted(source: request.image.size, frame: size, scale: value.magnification) })
+        imageFrame(size)
+            .gesture(panGesture(in: size))
+            .simultaneousGesture(zoomGesture(in: size))
             .onTapGesture(count: 2) { crop = PhotoCrop() }
             .accessibilityElement(children: .ignore)
-            .accessibilityHidden(false)
             .accessibilityIdentifier("crop.frame")
             .accessibilityLabel("Photo frame")
-            .accessibilityAction(named: "Move left") { pan(-20, 0, size) }
-            .accessibilityAction(named: "Move right") { pan(20, 0, size) }
-            .accessibilityAction(named: "Move up") { pan(0, -20, size) }
-            .accessibilityAction(named: "Move down") { pan(0, 20, size) }
+            .accessibilityAction(named: Text("Move left")) { pan(-20, 0, size) }
+            .accessibilityAction(named: Text("Move right")) { pan(20, 0, size) }
+            .accessibilityAction(named: Text("Move up")) { pan(0, -20, size) }
+            .accessibilityAction(named: Text("Move down")) { pan(0, 20, size) }
+    }
+
+    private func imageFrame(_ size: CGSize) -> some View {
+        let live = crop.adjusted(source: request.image.size, frame: size, drag: drag, scale: scale)
+        let outline = RoundedRectangle(cornerRadius: 18)
+        return FramedImage(image: request.image, crop: live)
+            .frame(width: size.width, height: size.height)
+            .overlay { ThirdsGrid().stroke(Color.white.opacity(0.54), lineWidth: 0.7) }
+            .clipShape(outline)
+            .overlay { outline.strokeBorder(Color.white, lineWidth: 2) }
+            .contentShape(Rectangle())
+    }
+
+    private func panGesture(in size: CGSize) -> some Gesture {
+        DragGesture()
+            .updating($drag) { value, state, _ in state = value.translation }
+            .onEnded { value in
+                crop = crop.adjusted(source: request.image.size, frame: size, drag: value.translation)
+            }
+    }
+
+    private func zoomGesture(in size: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .updating($scale) { value, state, _ in state = value.magnification }
+            .onEnded { value in
+                crop = crop.adjusted(source: request.image.size, frame: size, scale: value.magnification)
+            }
     }
 
     private func pan(_ dx: CGFloat, _ dy: CGFloat, _ bounds: CGSize) {
@@ -126,5 +129,20 @@ struct PhotoFrameEditor: View {
             Button("Reset") { crop = PhotoCrop() }.buttonStyle(.bordered)
         }
         .font(.title3).tint(.white)
+    }
+}
+
+private struct ThirdsGrid: Shape {
+    func path(in rect: CGRect) -> Path {
+        var grid = Path()
+        for i in 1...2 {
+            let x = rect.minX + rect.width * CGFloat(i) / 3
+            let y = rect.minY + rect.height * CGFloat(i) / 3
+            grid.move(to: CGPoint(x: x, y: rect.minY))
+            grid.addLine(to: CGPoint(x: x, y: rect.maxY))
+            grid.move(to: CGPoint(x: rect.minX, y: y))
+            grid.addLine(to: CGPoint(x: rect.maxX, y: y))
+        }
+        return grid
     }
 }

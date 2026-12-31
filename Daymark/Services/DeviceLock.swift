@@ -73,6 +73,9 @@ final class DaymarkAccess: ObservableObject {
     @Published private(set) var session: LockSession
     @Published var error: String?
     private var context: LAContext?
+    #if DEBUG
+    private var testAttempts = 0
+    #endif
 
     init() {
         session = LockSession(enabled: UserDefaults.standard.bool(forKey: Self.key))
@@ -109,7 +112,10 @@ final class DaymarkAccess: ObservableObject {
             do {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-daymarkUITest") {
-                    success = !ProcessInfo.processInfo.arguments.contains("-denyAuthentication")
+                    testAttempts += 1
+                    let arguments = ProcessInfo.processInfo.arguments
+                    success = !arguments.contains("-denyAuthentication")
+                        && (!arguments.contains("-oneAuthentication") || testAttempts == 1)
                 } else {
                     success = try await DeviceLock.authenticate(using: current)
                 }

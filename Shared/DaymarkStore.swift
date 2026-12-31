@@ -73,7 +73,7 @@ enum DaymarkStore {
     static func makeContainer() throws -> ModelContainer {
         let schema = Schema([CountdownEvent.self, MemoryEntry.self])
         // A newly provisioned App Group may contain only the top-level
-        // directory. The widget can be the first process to open the store.
+        // directory. Set it up before SwiftData opens the store.
         let group = groupURL
         let support = group?.appending(path: "Library/Application Support", directoryHint: .isDirectory)
             ?? URL.applicationSupportDirectory
@@ -86,6 +86,15 @@ enum DaymarkStore {
             groupContainer: group != nil ? .identifier(groupID) : .none,
             cloudKitDatabase: .none
         )
+        // A previously app-only installation may be re-signed with an App
+        // Group. Keep its current database if no shared store exists yet.
+        // Both locations can drive the public snapshot through WidgetFeed.
+        if group != nil && !FileManager.default.fileExists(atPath: configuration.url.path) {
+            let local = ModelConfiguration("Daymark", schema: schema, groupContainer: .none, cloudKitDatabase: .none)
+            if FileManager.default.fileExists(atPath: local.url.path) {
+                return try ModelContainer(for: schema, configurations: [local])
+            }
+        }
         return try ModelContainer(for: schema, configurations: [configuration])
     }
 

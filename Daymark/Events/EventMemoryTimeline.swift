@@ -159,8 +159,11 @@ private struct MemoryEditor: View {
                     DatePicker("Date", selection: $date, displayedComponents: .date)
                         .environment(\.calendar, event.eventCalendar)
                         .environment(\.timeZone, event.eventCalendar.timeZone)
-                    TextField("What happened?", text: $text, axis: .vertical)
-                        .lineLimit(3...10).accessibilityIdentifier("memory.note")
+                    HStack(alignment: .top) {
+                        TextField("What happened?", text: $text, axis: .vertical)
+                            .lineLimit(3...10).accessibilityIdentifier("memory.note")
+                        NoteImportButton(text: $text)
+                    }
                 }
                 attachments
                 if entry != nil {
