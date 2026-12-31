@@ -89,9 +89,11 @@ enum DateSources {
         return text
     }
 
+    private static let dateDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
+
     static func detect(in input: String) async throws -> [ImportedDate] {
         let text = String(input.prefix(150_000)) as NSString
-        let detector = try NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
+        guard let detector = dateDetector else { throw ImportFailure.unreadable }
         let matches = detector.matches(in: text as String, options: [], range: NSRange(location: 0, length: text.length))
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "–—-|:,•"))
         let firstLine = text.substring(with: text.lineRange(for: NSRange(location: 0, length: 0)))

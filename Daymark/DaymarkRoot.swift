@@ -36,8 +36,12 @@ struct DaymarkRoot: View {
     @EnvironmentObject private var access: DaymarkAccess
     @State private var editor: EditorRequest?
     @State private var location: EventPlace?
+    @State private var mapMode: MapMode = .both
+    @State private var currentTime = Date()
+    private enum MapMode { case view, directions, both }
     @State private var notice: Notice?
     @State private var cloudSheet: CloudInvitation?
+    @State private var deleteAfterDismiss: UUID?
     @State private var afterSave: EditorRequest?
     @State private var preparingShare = false
 
@@ -51,11 +55,11 @@ struct DaymarkRoot: View {
         guard split else { return nil }
         if let selectedID { return selectedID }
         let archive = tab == .home && memories
-        let candidates = events.filter { $0.isArchived == archive }
+        let candidates = events.filter { $0.isMemory(at: currentTime) == archive }
         if archive {
             return candidates.max { ($0.archivedDate ?? $0.targetDate) < ($1.archivedDate ?? $1.targetDate) }?.id
         }
-        if tab == .home, let hero = candidates.first(where: { $0.isPinned }) { return hero.id }
+        if tab == .home, let banner = candidates.first(where: { $0.isPinned }) { return banner.id }
         return DaymarkStore.publicAgenda(candidates, at: Date()).first?.id ?? candidates.last?.id
     }
 
@@ -71,9 +75,9 @@ struct DaymarkRoot: View {
                 }
             }
             .sheet(item: $editor, onDismiss: finishEditing) { request in
-                EventEditorView(event: request.event, isNew: request.isNew) { event in
-                    save(request)
-                }
+                EventEditorView(event: request.event, isNew: request.isNew,
+                                onSave: { _ in save(request) },
+                                onDelete: { deleteAfterDismiss = request.event.id })
             }
             .sheet(item: $cloudSheet) { invitation in
                 InvitationSheet(invitation: invitation, stopped: {
@@ -92,13 +96,20 @@ struct DaymarkRoot: View {
                 get: { location != nil }, set: { if !$0 { location = nil } }
             ), titleVisibility: .visible, presenting: location) { place in
                 ForEach(MapDestination.allCases, id: \.self) { service in
-                    Button("View in \(service.rawValue)") { maps(service, place: place, directions: false) }
-                    Button("Directions in \(service.rawValue)") { maps(service, place: place, directions: true) }
+                    if mapMode != .directions {
+                        Button("View in \(service.rawValue)") { maps(service, place: place, directions: false) }
+                    }
+                    if mapMode != .view {
+                        Button("Directions in \(service.rawValue)") { maps(service, place: place, directions: true) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { Text($0.name) }
+            .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now in
+                if phase == .active { currentTime = now }
+            }
             .onChange(of: phase, initial: true) { _, current in
-                if current == .active { activate() }
+                if current == .active { currentTime = Date(); activate() }
             }
             .onChange(of: access.session.enabled) { _, _ in refresh(requestPermission: false) }
             .onChange(of: alertsEnabled) { _, enabled in refresh(requestPermission: enabled) }
@@ -108,6 +119,9 @@ struct DaymarkRoot: View {
                 refresh(requestPermission: true)
             }
             .onChange(of: requests.eventID, initial: true) { _, _ in openRequestedEvent() }
+            .onChange(of: requests.notesBatch?.id, initial: true) { _, id in
+                if id != nil && editor == nil { choose(.imports) }
+            }
             .onChange(of: requests.importID) { _, _ in openInboxIfNeeded() }
             .onChange(of: requests.invitation, initial: true) { _, metadata in
                 guard let metadata else { return }
@@ -167,9 +181,8 @@ struct DaymarkRoot: View {
         if let event = events.first(where: { $0.id == id }) {
             EventDetailView(event: event,
                             onEdit: { handle(event, .edit) },
-                            onArchive: { handle(event, .archive) },
-                            onDirections: { handle(event, .directions) },
-                            onDelete: { delete(event) })
+                            onViewMap: { mapMode = .view; location = event.place },
+                            onDirections: { mapMode = .directions; location = event.place })
                 .id(id)
                 .privacySensitive(access.session.enabled || event.isPrivate)
         } else {
@@ -195,22 +208,16 @@ struct DaymarkRoot: View {
             if event.sharedOwner == nil { editor = EditorRequest(event, isNew: false) }
         case .pin:
             event.isPinned.toggle()
-            enforceHero(event)
+            enforceBanner(event)
             _ = persist()
-        case .archive:
-            event.archivedDate = event.isArchived ? nil : event.occurrence(at: Date())
-            event.isArchived.toggle()
-            event.isPinned = false
-            if persist() {
-                choose(.home)
-                memories = !event.isArchived
-            }
-        case .directions: location = event.place
+        case .directions:
+            mapMode = .both
+            location = event.place
         }
     }
 
-    private func enforceHero(_ event: CountdownEvent) {
-        if event.isArchived { event.isPinned = false }
+    private func enforceBanner(_ event: CountdownEvent) {
+        if event.isMemory(at: .now) { event.isPinned = false }
         guard event.isPinned else { return }
         for other in events where other.id != event.id && other.isPinned { other.isPinned = false }
     }
@@ -218,11 +225,11 @@ struct DaymarkRoot: View {
     private func save(_ request: EditorRequest) {
         let event = request.event
         if request.isNew { context.insert(event) }
-        enforceHero(event)
+        enforceBanner(event)
         if persist(refreshAfterSave: false) {
-            if request.isNew {
+            if request.isNew || (tab == .home && memories != event.isMemory(at: .now)) {
                 choose(.home)
-                memories = event.isArchived
+                memories = event.isMemory(at: .now)
             }
             afterSave = request
         }
@@ -231,6 +238,11 @@ struct DaymarkRoot: View {
     // Wait for the editor to dismiss before presenting a permission prompt or
     // the native sharing sheet. A canceled draft never reaches this path.
     private func finishEditing() {
+        if let id = deleteAfterDismiss {
+            deleteAfterDismiss = nil
+            if let event = events.first(where: { $0.id == id }) { delete(event) }
+            return
+        }
         guard let request = afterSave else { return }
         afterSave = nil
         let event = request.event
@@ -328,7 +340,7 @@ struct DaymarkRoot: View {
         requests.eventID = nil
         if let event = events.first(where: { $0.id == id }) {
             choose(.home)
-            memories = event.isArchived
+            memories = event.isMemory(at: .now)
             handle(event, .open)
         }
     }
@@ -360,7 +372,7 @@ struct DaymarkRoot: View {
                 let event = try await DaymarkSharing.accept(metadata, context: context)
                 refresh(requestPermission: false)
                 choose(.home)
-                memories = event.isArchived
+                memories = event.isMemory(at: .now)
                 selectedID = event.id
             } catch { report(error, title: "Couldn’t open invitation") }
         }

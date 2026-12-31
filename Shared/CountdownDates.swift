@@ -22,6 +22,22 @@ extension CountdownEvent {
         cycle(at: now).next
     }
 
+    // Preserve older manually archived records. New one-time events stay on
+    // the timeline for one local calendar day, including across DST changes.
+    func isMemory(at now: Date) -> Bool {
+        if isArchived { return true }
+        guard recurrence == "once" else { return false }
+        let calendar = eventCalendar
+        let start = allDay ? calendar.startOfDay(for: targetDate) : targetDate
+        guard let cutoff = calendar.date(byAdding: .day, value: 1, to: start) else { return false }
+        return now >= cutoff
+    }
+
+    var reminderTime: Int {
+        guard let minute = reminderMinuteOfDay, (0..<1440).contains(minute) else { return 9 * 60 }
+        return minute
+    }
+
     func isUpcoming(at now: Date) -> Bool {
         upcomingOccurrence(at: now) != nil
     }

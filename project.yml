@@ -12,8 +12,8 @@ settings:
     # Xcode's Swift 5 language mode also covers the 5.10 toolchain.
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: "3"
     DAYMARK_BUNDLE_ID: com.daymark.app
     DAYMARK_GROUP_ID: group.$(DAYMARK_BUNDLE_ID)
     DAYMARK_CLOUD_ID: iCloud.$(DAYMARK_BUNDLE_ID)

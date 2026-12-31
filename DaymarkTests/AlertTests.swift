@@ -30,6 +30,7 @@ final class AlertTests: XCTestCase {
     func testExactOffsetsAreCalendarDaysAcrossDST() throws {
         let item = event("2025-03-09T16:15:00Z", offsets: [1, 0])
         item.allDay = false
+        item.reminderMinuteOfDay = 12 * 60 + 15
         item.timeZoneID = "America/New_York"
         let plan = DaymarkReminder.schedule(events: [item], now: date("2025-03-07T12:00:00Z"))
         XCTAssertEqual(plan.map(\.fireDate), [date("2025-03-08T17:15:00Z"), item.targetDate])
@@ -72,6 +73,18 @@ final class AlertTests: XCTestCase {
         XCTAssertFalse(content.body.contains(item.title))
         XCTAssertEqual(content.userInfo["eventID"] as? String, item.id.uuidString)
         XCTAssertEqual(content.interruptionLevel, .timeSensitive)
+    }
+
+    func testCustomReminderTimeAppliesToEveryOffsetAndTimedEventsDefaultToNine() {
+        let item = event("2027-02-09T08:00:00Z", offsets: [0, 1])
+        item.allDay = false
+        let now = date("2027-02-07T00:00:00Z")
+        let initial = DaymarkReminder.schedule(events: [item], now: now)
+        XCTAssertEqual(initial.map(\.fireDate), [date("2027-02-08T09:00:00Z"), date("2027-02-09T09:00:00Z")])
+        item.reminderMinuteOfDay = 18 * 60 + 45
+        let adjusted = DaymarkReminder.schedule(events: [item], now: now)
+        XCTAssertEqual(adjusted.map(\.fireDate), [date("2027-02-08T18:45:00Z"), date("2027-02-09T18:45:00Z")])
+        XCTAssertEqual(DaymarkReminder.schedule(events: [item], now: date("2027-02-09T11:00:00Z")).count, 1)
     }
 
     func testDisabledArchivedAndPastEventsExcluded() {

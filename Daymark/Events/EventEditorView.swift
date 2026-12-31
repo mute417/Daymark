@@ -24,6 +24,8 @@ private struct EventDraft {
     var notificationsEnabled: Bool
     var reminderOffsets: Set<Int>
     var timeSensitive: Bool
+    var reminderMinute: Int
+    var allowsCelebration: Bool
     var isPinned: Bool
 
     init(_ event: CountdownEvent) {
@@ -47,6 +49,8 @@ private struct EventDraft {
         notificationsEnabled = event.notificationsEnabled
         reminderOffsets = event.reminderOffsets.isEmpty ? [0] : Set(event.reminderOffsets)
         timeSensitive = event.timeSensitive
+        reminderMinute = event.reminderTime
+        allowsCelebration = event.allowsCelebration ?? false
         isPinned = event.isPinned
     }
 
@@ -79,7 +83,10 @@ private struct EventDraft {
         event.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         event.targetDate = allDay ? calendar.startOfDay(for: targetDate)
             : (calendar.dateInterval(of: .minute, for: targetDate)?.start ?? targetDate)
-        if event.isArchived && rescheduled { event.archivedDate = event.targetDate }
+        if rescheduled {
+            event.isArchived = false
+            event.archivedDate = nil
+        }
         event.allDay = allDay
         event.recurrence = recurrence
         event.timeZoneID = timeZoneID
@@ -94,6 +101,8 @@ private struct EventDraft {
         event.notificationsEnabled = notificationsEnabled
         event.reminderOffsets = reminderOffsets.sorted()
         event.timeSensitive = timeSensitive
+        event.reminderMinuteOfDay = reminderMinute
+        event.allowsCelebration = allowsCelebration
         event.isPinned = isPinned
     }
 }
@@ -102,20 +111,25 @@ struct EventEditorView: View {
     let event: CountdownEvent
     let isNew: Bool
     let onSave: (CountdownEvent) -> Void
+    let onDelete: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var draft: EventDraft
     @State private var selection: PhotosPickerItem?
     @State private var loadingPhoto = false
     @State private var photoError = false
     @State private var chooseLocation = false
     @State private var frameRequest: PhotoFrameRequest?
+    @State private var confirmDeletion = false
+    @State private var savingMedia = false
+    @State private var saveFailure: String?
+    @State private var mediaToSave: [MemoryMedia] = []
 
-    init(event: CountdownEvent, isNew: Bool, onSave: @escaping (CountdownEvent) -> Void) {
+    init(event: CountdownEvent, isNew: Bool, onSave: @escaping (CountdownEvent) -> Void, onDelete: @escaping () -> Void) {
         self.event = event
         self.isNew = isNew
         self.onSave = onSave
+        self.onDelete = onDelete
         _draft = State(initialValue: EventDraft(event))
     }
 
@@ -137,23 +151,38 @@ struct EventEditorView: View {
                 schedule
                 reminders
                 appearance
-                Section { Toggle("Pin as Hero", isOn: $draft.isPinned) }
+                Section {
+                    Toggle("Pin as Banner", isOn: $draft.isPinned)
+                    Toggle("Show Celebrate Button", isOn: $draft.allowsCelebration)
+                        .accessibilityIdentifier("editor.celebrate")
+                }
             }
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom) {
-                // Keep the form reachable above the keyboard on landscape phones.
-                if verticalSizeClass != .compact { saveBar }
-            }
+            .safeAreaInset(edge: .bottom) { saveBar }
             .navigationTitle(isNew ? "New Countdown" : "Edit Countdown")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isNew ? "Add" : "Save", action: save)
-                        .disabled(!canSave)
-                        .accessibilityIdentifier("editor.save")
+                if !isNew {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .destructive) {
+                            mediaToSave = event.isShared ? [] : MemoryMedia.all(for: event)
+                            confirmDeletion = true
+                        } label: {
+                            Image(systemName: "trash").foregroundStyle(.red)
+                        }
+                        .accessibilityLabel("Delete countdown")
+                        .accessibilityIdentifier("editor.delete")
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                        to: nil, from: nil, for: nil)
+                    }
                 }
             }
             .task(id: selection) { await loadPhoto() }
@@ -178,6 +207,48 @@ struct EventEditorView: View {
                 Text("Try another image or choose a color for this countdown.")
             }
         }
+        .interactiveDismissDisabled(savingMedia)
+        .disabled(savingMedia)
+        .overlay {
+            if savingMedia {
+                ProgressView("Saving media…").padding(20)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .alert(event.isShared ? "Countdown is shared" : "Delete “\(event.title)”?",
+               isPresented: $confirmDeletion) {
+            if !event.isShared {
+                if !mediaToSave.isEmpty {
+                    Button("Save Media & Delete") { saveAndDelete() }
+                }
+                Button("Delete Countdown", role: .destructive, action: deleteCountdown)
+                    .accessibilityIdentifier("editor.confirmDelete")
+            }
+            Button(event.isShared ? "OK" : "Cancel", role: .cancel) {}
+        } message: {
+            Text(event.isShared
+                 ? "Stop sharing or leave this countdown in Settings → Share with iCloud before deleting it."
+                 : "This also deletes the countdown’s background, notes and memories. This can’t be undone.")
+        }
+        .alert("Countdown kept", isPresented: Binding(
+            get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }
+        )) { Button("OK", role: .cancel) {} } message: { Text(saveFailure ?? "") }
+    }
+
+    private func deleteCountdown() {
+        onDelete()
+        dismiss()
+    }
+
+    private func saveAndDelete() {
+        savingMedia = true
+        Task {
+            defer { savingMedia = false }
+            do {
+                try await MemoryMedia.save(mediaToSave)
+                if !Task.isCancelled && event.modelContext != nil { deleteCountdown() }
+            } catch { saveFailure = error.localizedDescription }
+        }
     }
 
     private var saveBar: some View {
@@ -190,6 +261,7 @@ struct EventEditorView: View {
         .buttonBorderShape(.roundedRectangle(radius: 14))
         .tint(Color(hex: "5459E9"))
         .disabled(!canSave)
+        .accessibilityIdentifier("editor.save")
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .background(.bar)
@@ -257,10 +329,25 @@ struct EventEditorView: View {
         }
     }
 
+    // This binding represents local clock components. A fixed time zone
+    // keeps a change of device time zone or a DST gap from moving the picker.
+    private var reminderClock: Binding<Date> {
+        Binding(get: {
+            Date(timeIntervalSinceReferenceDate: Double(draft.reminderMinute) * 60)
+        }, set: { time in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            draft.reminderMinute = calendar.component(.hour, from: time) * 60 + calendar.component(.minute, from: time)
+        })
+    }
+
     private var reminders: some View {
         Section {
             Toggle("Notifications", isOn: $draft.notificationsEnabled)
             if draft.notificationsEnabled {
+                DatePicker("Reminder Time", selection: reminderClock, displayedComponents: .hourAndMinute)
+                    .environment(\.timeZone, TimeZone.gmt)
+                    .accessibilityIdentifier("editor.reminderTime")
                 ReminderOffsets(selection: $draft.reminderOffsets)
                 Toggle("Time Sensitive", isOn: $draft.timeSensitive)
             }
@@ -268,10 +355,8 @@ struct EventEditorView: View {
             if draft.notificationsEnabled {
                 if draft.reminderOffsets.isEmpty {
                     Text("Choose at least one reminder.")
-                } else if draft.allDay {
-                    Text("All-day reminders arrive at 9 a.m. in the event’s time zone on each selected day.")
                 } else {
-                    Text("Reminders arrive at the event time on each selected day.")
+                    Text("Reminders use the selected time in the countdown’s time zone.")
                 }
             }
         }
@@ -314,7 +399,6 @@ struct EventEditorView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("editor.frame")
-                    SaveMediaButton(items: [.photo(data)])
                 }
             } else {
                 Text("Colors and artwork match the title, location, and notes.")
@@ -388,7 +472,7 @@ private struct ReminderOffsets: View {
                 Button {
                     if selected { selection.remove(day) } else { selection.insert(day) }
                 } label: {
-                    Text(day == 0 ? "At time" : "\(day)d")
+                    Text(day == 0 ? "On day" : "\(day)d")
                         .font(.caption.weight(.semibold))
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 34)
@@ -399,7 +483,7 @@ private struct ReminderOffsets: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(day == 0 ? "At event time" : "\(day) day\(day == 1 ? "" : "s") before")
+                .accessibilityLabel(day == 0 ? "On the event day" : "\(day) day\(day == 1 ? "" : "s") before")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

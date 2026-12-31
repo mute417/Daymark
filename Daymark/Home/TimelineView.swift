@@ -84,7 +84,7 @@ struct HomeTimeline: View {
                                 }
                             } else {
                                 if layout == .collage, let featured = items.first {
-                                    card(featured, .hero, at: tick.date)
+                                    card(featured, .banner, at: tick.date)
                                 }
                                 let tiles = Array(items.dropFirst(layout == .collage ? 1 : 0))
                                 ForEach(0..<((tiles.count + 1) / 2), id: \.self) { row in
@@ -113,7 +113,7 @@ struct HomeTimeline: View {
     }
 
     private func sorted(at now: Date) -> [CountdownEvent] {
-        let filtered = events.filter { $0.isArchived == memories }
+        let filtered = events.filter { $0.isMemory(at: now) == memories }
         return filtered.sorted {
             if !memories && $0.isPinned != $1.isPinned { return $0.isPinned }
             let lhs = $0.occurrence(at: now), rhs = $1.occurrence(at: now)
@@ -128,7 +128,7 @@ struct HomeTimeline: View {
     private var empty: some View {
         ContentUnavailableView {
             if memories {
-                Label("No memories yet", systemImage: "archivebox")
+                Label("No memories yet", systemImage: "clock.arrow.circlepath")
             } else {
                 VStack(spacing: 20) {
                     Image("CalendarMark")
@@ -138,7 +138,7 @@ struct HomeTimeline: View {
                 }
             }
         } description: {
-            Text(memories ? "Archive a countdown to keep its dates and notes here."
+            Text(memories ? "One-time countdowns move here a day after their event."
                  : "Choose a date to follow, or import one from your calendar.")
         } actions: {
             if !memories {

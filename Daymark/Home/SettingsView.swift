@@ -1,5 +1,6 @@
 import SwiftUI
 import WidgetKit
+import UniformTypeIdentifiers
 
 enum ThemeMode: String, CaseIterable {
     case system = "System", light = "Light", dark = "Dark"
@@ -48,6 +49,12 @@ struct SettingsView: View {
                 Toggle(isOn: $previews) {
                     Label("Show in Widgets & Siri", systemImage: "rectangle.3.group.fill")
                 }
+                NavigationLink {
+                    WidgetCopySettings(events: events)
+                } label: {
+                    Label("Copy for Widget", systemImage: "doc.on.doc")
+                }
+                .accessibilityIdentifier("settings.widget")
                 Button {
                     NotificationCenter.default.post(name: .daymarkRefreshWidgets, object: nil)
                     checkWidget = true
@@ -60,7 +67,7 @@ struct SettingsView: View {
                 } message: {
                     Text(DaymarkStore.hasSharedContainer
                          ? "WidgetKit will update your widgets. Check that Show in Widgets & Siri is on."
-                         : "For automatic updates, sign the app and extensions with the same App Group (\(DaymarkStore.groupID)). If the widget is installed, you can also add a Custom Countdown widget and set its date manually.")
+                         : "Choose Copy for Widget, then paste the countdown into Edit Widget. Automatic sync requires the same App Group (\(DaymarkStore.groupID)) in the app and widget.")
                 }
             } header: { Text("Widgets & Siri") } footer: {
                 Text("Show your next countdown outside the app, even when Daymark is locked.")
@@ -92,7 +99,7 @@ private struct CloudSharingSettings: View {
     @State private var choice: CountdownEvent?
 
     var body: some View {
-        let eligible = events.filter { !$0.isPrivate && (!$0.isArchived || $0.isShared) }
+        let eligible = events.filter { !$0.isPrivate && (!$0.isMemory(at: .now) || $0.isShared) }
         List {
             Section {
                 if eligible.isEmpty { Text("Add a countdown to invite someone.").foregroundStyle(.secondary) }
@@ -125,5 +132,50 @@ private struct CloudSharingSettings: View {
         } message: { item in
             Text("People you invite can see “\(item.title)”, its short label, schedule, time zone, calendar and location including the exact pin.")
         }
+    }
+}
+
+private struct WidgetCopySettings: View {
+    let events: [CountdownEvent]
+    @State private var copied: UUID?
+
+    var body: some View {
+        List {
+            Section {
+                let available = events.filter { !$0.isPrivate && !$0.isMemory(at: .now) }
+                if available.isEmpty { Text("Add a countdown first.").foregroundStyle(.secondary) }
+                ForEach(available) { event in
+                    Button {
+                        guard let text = WidgetSelection.text(for: event) else { return }
+                        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [
+                            .localOnly: true, .expirationDate: Date().addingTimeInterval(600)
+                        ])
+                        copied = event.id
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(event.title).font(.headline).foregroundStyle(.primary)
+                                Text(event.shortDate(at: .now, template: "yMMMd")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Label(copied == event.id ? "Copied" : "Copy",
+                                  systemImage: copied == event.id ? "checkmark" : "doc.on.doc")
+                        }
+                    }
+                }
+            } header: { Text("Choose a countdown") } footer: {
+                Text("The clipboard copy expires after 10 minutes. It contains the title, schedule and time zone. Notes, photos and locations are excluded.")
+            }
+            Section("Set up without an App Group") {
+                Text("1. Add the Daymark Countdown widget to your Home Screen.")
+                Text("2. Touch and hold the widget, choose Edit Widget, then paste into Countdown.")
+                Text("3. The widget counts down independently. Copy again after changing an event.")
+                Text("If Daymark isn’t in the widget gallery, check that your signer kept DaymarkWidgetExtension. App-only installations can’t display widgets.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .contentMargins(.bottom, 86, for: .scrollContent)
+        .navigationTitle("Copy for Widget")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

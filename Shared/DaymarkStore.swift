@@ -24,6 +24,8 @@ final class CountdownEvent {
     var photoFocalY = 0.5
     var photoZoom: Double?
     var notificationsEnabled = false
+    var reminderMinuteOfDay: Int?
+    var allowsCelebration: Bool?
     var reminderOffsets: [Int] = [0] // Calendar days before each occurrence.
     var timeSensitive = false
     // Retain the exclusion from widgets, Siri and sharing for pre-1.1 private events.

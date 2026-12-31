@@ -23,6 +23,7 @@ struct ImportHubView: View {
     let onDraft: (CountdownEvent) -> Void
     @Query(sort: \CountdownEvent.targetDate) private var events: [CountdownEvent]
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ObservedObject private var requests = OpenRequests.shared
     @State private var sheet: ImportSheet?
     @State private var pendingDate: ImportedDate?
     @State private var chooseFile = false
@@ -81,6 +82,9 @@ struct ImportHubView: View {
         }
         .navigationTitle("Import")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: requests.notesBatch?.id, initial: true) { _, id in
+            if id != nil { sheet = .notes }
+        }
         .onChange(of: phase, initial: true) { _, value in if value == .active { reloadInbox() } }
         .alert("Remove shared item?", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -104,11 +108,12 @@ struct ImportHubView: View {
                 Group {
                     if source == .exportCalendar || source == .exportBackup {
                         ExportForm(backup: source == .exportBackup, events: events)
-                    } else {
-                        DatePickerForm(source: source) { item in
-                            pendingDate = item
-                            sheet = nil
+                    } else if source == .email || source == .notes {
+                        SuggestionScanView(mail: source == .email, select: review) {
+                            DatePickerForm(source: source, select: review)
                         }
+                    } else {
+                        DatePickerForm(source: source, select: review)
                     }
                 }
                 .navigationTitle(source.id)
@@ -125,6 +130,11 @@ struct ImportHubView: View {
             inbox = try ImportInbox.app.items()
             UserDefaults.standard.set(inbox.first?.id.uuidString, forKey: "daymark.latestImport")
         } catch { fileError = error.localizedDescription }
+    }
+
+    private func review(_ item: ImportedDate) {
+        pendingDate = item
+        sheet = nil
     }
 
     private func openDraft() {
@@ -186,7 +196,7 @@ private struct ExportForm: View {
     @State private var includeUnlocked = false
 
     var body: some View {
-        let eligible = events.filter { backup || !$0.isArchived }
+        let eligible = events.filter { backup || !$0.isMemory(at: .now) }
         let selected = eligible.filter { !$0.isPrivate || includeUnlocked }
         Form {
             Section {

@@ -94,6 +94,7 @@ jobs:
           path: |
             build/Daymark-unsigned.ipa
             build/Daymark-app-only-unsigned.ipa
+            build/Daymark-Sideloadly.ipa
             build/signing/
           if-no-files-found: error
           compression-level: 0

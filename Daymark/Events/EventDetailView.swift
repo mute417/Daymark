@@ -4,17 +4,12 @@ import MapKit
 struct EventDetailView: View {
     let event: CountdownEvent
     let onEdit: () -> Void
-    let onArchive: () -> Void
+    let onViewMap: () -> Void
     let onDirections: () -> Void
-    let onDelete: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showShareCard = false
-    @State private var confirmDeletion = false
-    @State private var savingMedia = false
-    @State private var saveFailure: String?
-    @State private var mediaToSave: [MemoryMedia] = []
     @State private var celebration = 0
     @State private var celebrating = false
 
@@ -22,12 +17,9 @@ struct EventDetailView: View {
         GeometryReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    hero(width: proxy.size.width, inset: proxy.safeAreaInsets.top)
+                    banner(inset: proxy.safeAreaInsets.top)
                     VStack(spacing: 16) {
                         if !event.notes.isEmpty || !event.location.isEmpty { notes }
-                        if !event.isPrivate {
-                            DevicePreviews(event: event)
-                        }
                         EventMemoryTimeline(event: event)
                     }
                     .padding(16)
@@ -65,85 +57,39 @@ struct EventDetailView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if event.sharedOwner == nil {
-                    Button(action: onEdit) { Image(systemName: "pencil") }.tint(.white)
-                        .accessibilityLabel("Edit countdown")
+            if event.sharedOwner == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Edit", action: onEdit)
+                        .tint(.white)
                         .accessibilityIdentifier("detail.edit")
                 }
-                Button(role: .destructive) {
-                    mediaToSave = event.isShared ? [] : MemoryMedia.all(for: event)
-                    confirmDeletion = true
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .tint(.white)
-                .accessibilityLabel("Delete countdown")
-                .accessibilityIdentifier("detail.delete")
             }
         }
-        .disabled(savingMedia)
-        .overlay {
-            if savingMedia {
-                ProgressView("Saving media…").padding(20)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            }
-        }
-        .alert(event.isShared ? "Countdown is shared" : "Delete “\(event.title)”?",
-               isPresented: $confirmDeletion) {
-            if !event.isShared {
-                if !mediaToSave.isEmpty {
-                    Button("Save Media & Delete") { saveAndDelete() }
-                }
-                Button("Delete Countdown", role: .destructive, action: onDelete)
-                    .accessibilityIdentifier("detail.confirmDelete")
-            }
-            Button(event.isShared ? "OK" : "Cancel", role: .cancel) {}
-        } message: {
-            Text(event.isShared
-                 ? "Stop sharing or leave this countdown in Settings → Share with iCloud before deleting it."
-                 : "This will also delete its memories, photos and videos. This can’t be undone.")
-        }
-        .alert("Countdown kept", isPresented: Binding(
-            get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }
-        )) { Button("OK", role: .cancel) {} } message: { Text(saveFailure ?? "") }
         .sheet(isPresented: $showShareCard) {
             EventShareCard(event: event)
         }
     }
 
-    private func saveAndDelete() {
-        savingMedia = true
-        Task {
-            defer { savingMedia = false }
-            do {
-                try await MemoryMedia.save(mediaToSave)
-                if !Task.isCancelled && event.modelContext != nil { onDelete() }
-            } catch { saveFailure = error.localizedDescription }
-        }
-    }
-
-    private func hero(width: CGFloat, inset: CGFloat) -> some View {
-        let stacked = width < 330 || typeSize >= .xxLarge
-        return VStack(spacing: 26) {
+    private func banner(inset: CGFloat) -> some View {
+        return VStack(spacing: 22) {
             LiveCountdown(event: event)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: stacked ? 2 : 4),
-                      spacing: 14) {
-                action("Celebrate", icon: "party.popper.fill") {
-                    celebration += 1
-                    celebrating = true
+            HStack(spacing: 12) {
+                if event.allowsCelebration == true {
+                    Button {
+                        celebration += 1
+                        celebrating = true
+                    } label: { Label("Celebrate", systemImage: "party.popper.fill") }
                 }
-                action("Share", icon: "square.and.arrow.up") { showShareCard = true }
-                action("Directions", icon: "arrow.triangle.turn.up.right.diamond.fill", perform: onDirections)
-                    .disabled(event.location.isEmpty)
-                    .opacity(event.location.isEmpty ? 0.45 : 1)
-                    .accessibilityIdentifier("detail.directions")
-                action(event.isArchived ? "Restore" : "Archive",
-                       icon: event.isArchived ? "arrow.uturn.backward" : "archivebox.fill",
-                       perform: onArchive)
-                    .accessibilityIdentifier(event.isArchived ? "detail.restore" : "detail.archive")
+                Button { showShareCard = true } label: {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("detail.share")
             }
-            .frame(maxWidth: 460)
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(.white)
+            .controlSize(.large)
         }
         .padding(.horizontal, 16)
         .padding(.top, inset + 14)
@@ -151,23 +97,6 @@ struct EventDetailView: View {
         .frame(maxWidth: .infinity)
         .foregroundStyle(.white)
         .background { EventBackdrop(event: event) }
-    }
-
-    private func action(_ title: String, icon: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            VStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .medium))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(.white.opacity(0.17), in: Capsule())
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .minimumScaleFactor(0.8)
-                    .multilineTextAlignment(.center)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var notes: some View {
@@ -179,34 +108,44 @@ struct EventDetailView: View {
             }
             if !event.location.isEmpty {
                 if !event.notes.isEmpty { Divider() }
-                Button(action: onDirections) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let point = event.place.point {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(event.location, systemImage: "mappin.and.ellipse")
+                        .font(.headline)
+                    if let address = event.locationAddress, address != event.location {
+                        Text(address).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let point = event.place.point {
+                        Button(action: onViewMap) {
                             Map(initialPosition: .region(point.neighborhood), interactionModes: []) {
                                 Marker(event.location, coordinate: point.coordinate).tint(.red)
                             }
                             .id(point)
-                            .frame(height: 140)
+                            .frame(height: 165)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
+                            .contentShape(Rectangle())
                         }
-                        if let address = event.locationAddress, address != event.location {
-                            Text(address).font(.subheadline).foregroundStyle(.secondary)
-                                .multilineTextAlignment(.leading)
-                        }
-                        HStack(spacing: 12) {
-                            Label(event.location, systemImage: "mappin.and.ellipse")
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                            Image(systemName: "arrow.up.right.square").accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open map")
+                        .accessibilityIdentifier("detail.location")
                     }
-                    .contentShape(Rectangle())
+                    let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+                    row {
+                        Button(action: onViewMap) {
+                            Label("View", systemImage: "map")
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .accessibilityIdentifier("map.view")
+                        Button(action: onDirections) {
+                            Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .accessibilityIdentifier("map.directions")
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.subheadline.weight(.semibold))
                 }
-                .accessibilityLabel("Open \(event.location) in Maps")
-                .accessibilityIdentifier("detail.location")
             }
         }
         .detailPanel()
@@ -291,83 +230,6 @@ private struct LiveCountdown: View {
             if !unit.isEmpty { Text(unit).font(.title2.weight(.semibold)) }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct DevicePreviews: View {
-    let event: CountdownEvent
-
-    var body: some View {
-        SwiftUI.TimelineView(.everyMinute) { tick in
-            let reading = EventReading(event, at: tick.date)
-            VStack(spacing: 12) {
-                previewRow(label: "CarPlay Preview") {
-                    HStack(spacing: 8) {
-                        Grid(horizontalSpacing: 5, verticalSpacing: 5) {
-                            GridRow {
-                                tile("phone.fill", .green)
-                                tile("map.fill", .blue)
-                                tile("music.note", .pink)
-                            }
-                            GridRow {
-                                tile("message.fill", .green)
-                                tile("waveform", .orange)
-                                tile("gearshape.fill", .gray)
-                            }
-                        }
-                        miniEvent(reading)
-                    }
-                    .padding(7)
-                    .background(.black, in: RoundedRectangle(cornerRadius: 12))
-                }
-                Divider()
-                previewRow(label: "Apple Watch Preview") {
-                    miniEvent(reading)
-                        .padding(6)
-                        .background(.black, in: RoundedRectangle(cornerRadius: 17))
-                        .overlay { RoundedRectangle(cornerRadius: 17).stroke(.gray.opacity(0.7), lineWidth: 2) }
-                        .padding(.horizontal, 29)
-                }
-            }
-            .detailPanel()
-        }
-    }
-
-    private func previewRow<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                Text(label).font(.headline).fixedSize()
-                Spacer(minLength: 8)
-                content().accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                Text(label).font(.headline)
-                content().accessibilityHidden(true)
-            }
-        }
-    }
-
-    private func tile(_ name: String, _ color: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 10))
-            .foregroundStyle(.white)
-            .frame(width: 16, height: 16)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: 4))
-    }
-
-    private func miniEvent(_ reading: EventReading) -> some View {
-        VStack(spacing: 0) {
-            Text(reading.value).font(.system(size: 19, weight: .bold, design: .rounded))
-            Text(event.shortLabel.isEmpty ? event.title : event.shortLabel)
-                .font(.system(size: 8, weight: .semibold))
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.68)
-        .foregroundStyle(.white)
-        .padding(.horizontal, 4)
-        .frame(width: 51, height: 45)
-        .background(LinearGradient(colors: event.palette, startPoint: .topLeading, endPoint: .bottomTrailing))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 

@@ -40,6 +40,30 @@ enum IncomingText {
         return type.conforms(to: .html) ? stripHTML(text) : text
     }
 
+    /// Omit transport headers such as Date and Received, which describe the
+    /// delivery of a message rather than the user's event.
+    static func emailForScan(_ data: Data) -> String? {
+        let raw = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+        guard let split = raw.range(of: "\n\n") else { return nil }
+        let lines = raw[..<split.lowerBound].replacingOccurrences(of: #"\n[ \t]+"#, with: " ", options: .regularExpression)
+        let subject = lines.split(separator: "\n").first { $0.lowercased().hasPrefix("subject:") }
+            .map { decodeSubject(String($0.dropFirst(8)).trimmingCharacters(in: .whitespaces)) } ?? ""
+        let body = (try? message(raw, depth: 0)) ?? ""
+        let text = [subject, body].filter { !$0.isEmpty }.joined(separator: "\n")
+        return text.isEmpty ? nil : text
+    }
+
+    private static func decodeSubject(_ input: String) -> String {
+        input.split(separator: " ").map { token -> String in
+            guard token.hasPrefix("=?"), token.hasSuffix("?=") else { return String(token) }
+            let fields = token.dropFirst(2).dropLast(2).split(separator: "?", maxSplits: 2)
+            guard fields.count == 3 else { return String(token) }
+            let encoding = fields[1].uppercased() == "B" ? "base64" : "quoted-printable"
+            let value = fields[2].replacingOccurrences(of: "_", with: " ")
+            return (try? message("Content-Transfer-Encoding: \(encoding)\n\n\(value)", depth: 1)) ?? String(token)
+        }.joined(separator: " ")
+    }
+
     private static func message(_ source: String, depth: Int) throws -> String {
         guard depth < 8 else { throw InboxError.noText }
         let raw = source.replacingOccurrences(of: "\r\n", with: "\n")

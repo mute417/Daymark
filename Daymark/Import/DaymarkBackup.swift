@@ -42,7 +42,7 @@ struct DaymarkBackup: Codable, Transferable {
     func restore(in context: ModelContext, excluding reservedIDs: Set<UUID> = []) throws -> Int {
         let current = try context.fetch(FetchDescriptor<CountdownEvent>(sortBy: [SortDescriptor(\.targetDate)]))
         var seen = reservedIDs.union(current.map(\.id))
-        var hasHero = current.contains { $0.isPinned && !$0.isArchived }
+        var hasBanner = current.contains { $0.isPinned && !$0.isMemory(at: .now) }
         let additions = records.filter { seen.insert($0.id).inserted }
         guard !additions.isEmpty else { return 0 }
         if context.hasChanges { try context.save() }
@@ -50,8 +50,8 @@ struct DaymarkBackup: Codable, Transferable {
             try context.transaction {
                 for record in additions {
                     let event = record.event()
-                    event.isPinned = record.isPinned && !record.isArchived && !hasHero
-                    hasHero = hasHero || event.isPinned
+                    event.isPinned = record.isPinned && !event.isMemory(at: .now) && !hasBanner
+                    hasBanner = hasBanner || event.isPinned
                     context.insert(event)
                     for note in record.memories {
                         let entry = MemoryEntry(date: note.date, text: note.text)
@@ -93,6 +93,8 @@ struct DaymarkBackup: Codable, Transferable {
         let photoData: Data?
         let photoFocalX, photoFocalY: Double
         let notificationsEnabled, timeSensitive: Bool
+        let reminderMinuteOfDay: Int?
+        let allowsCelebration: Bool?
         let reminderOffsets: [Int]
         let isPrivate, isArchived, isPinned: Bool
         let memories: [Memory]
@@ -104,6 +106,7 @@ struct DaymarkBackup: Codable, Transferable {
                 && ["auto", "color", "photo"].contains(backgroundMode)
                 && (0...1).contains(photoFocalX) && (0...1).contains(photoFocalY)
                 && (1...6).contains(photoZoom ?? 1)
+                && (0..<1440).contains(reminderMinuteOfDay ?? 540)
                 && ((latitude == nil && longitude == nil) || MapPoint(latitude: latitude, longitude: longitude) != nil)
                 && Set(reminderOffsets).isSubset(of: [0, 1, 3, 7, 30])
         }
@@ -132,6 +135,8 @@ struct DaymarkBackup: Codable, Transferable {
             photoFocalX = event.photoFocalX
             photoFocalY = event.photoFocalY
             notificationsEnabled = event.notificationsEnabled
+            reminderMinuteOfDay = event.reminderMinuteOfDay
+            allowsCelebration = event.allowsCelebration
             timeSensitive = event.timeSensitive
             reminderOffsets = event.reminderOffsets
             isPrivate = event.isPrivate
@@ -163,6 +168,8 @@ struct DaymarkBackup: Codable, Transferable {
             item.photoFocalX = photoFocalX
             item.photoFocalY = photoFocalY
             item.notificationsEnabled = notificationsEnabled
+            item.reminderMinuteOfDay = reminderMinuteOfDay
+            item.allowsCelebration = allowsCelebration
             item.timeSensitive = timeSensitive
             item.reminderOffsets = Array(Set(reminderOffsets)).sorted()
             item.isPrivate = isPrivate

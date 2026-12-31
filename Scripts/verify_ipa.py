@@ -74,6 +74,35 @@ def write_entitlements(directory, group, cloud_id):
         (directory / path.name).write_bytes(plistlib.dumps(values))
 
 
+def sideloadly(source, destination):
+    """Local storage plus a configurable widget, with no shared group dependency."""
+    require(source.resolve() != destination.resolve(), "Choose a separate output")
+    app = "Payload/Daymark.app/"
+    widget = app + "PlugIns/DaymarkWidgetExtension.appex/"
+    share = app + "PlugIns/DaymarkShareExtension.appex/"
+    manifests = [app + "Info.plist", widget + "Info.plist"]
+    with zipfile.ZipFile(source) as package, zipfile.ZipFile(destination, "w") as output:
+        for item in package.infolist():
+            if item.filename.startswith(share):
+                continue
+            data = package.read(item)
+            if item.filename in manifests:
+                info = plistlib.loads(data)
+                info["DaymarkStandalone"] = True
+                for setting in ("DaymarkAppGroup", "DaymarkCloudContainer", "CKSharingSupported"):
+                    info.pop(setting, None)
+                data = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+            output.writestr(item, data)
+    with zipfile.ZipFile(destination) as package:
+        require(package.testzip() is None, "Damaged Sideloadly IPA")
+        require(widget + "DaymarkWidgetExtension" in package.namelist(), "Missing configurable widget")
+        require(not any(name.startswith(share) for name in package.namelist()), "Extra extension")
+        for name in manifests:
+            info = plistlib.loads(package.read(name))
+            require(info.get("DaymarkStandalone") and "DaymarkAppGroup" not in info, "Unexpected group requirement")
+        print("Verified", destination.name)
+
+
 def app_only(source, destination):
     """Leave the original package intact for signing with both profiles."""
     require(source.resolve() != destination.resolve(), "Choose a separate output for the app-only IPA")
@@ -92,9 +121,12 @@ def app_only(source, destination):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, nargs="?", default=Path("build/Daymark-unsigned.ipa"))
+    parser.add_argument("--sideloadly", type=Path, metavar="OUTPUT")
     parser.add_argument("--app-only", type=Path, metavar="OUTPUT")
     parser.add_argument("--signing-files", type=Path, metavar="DIRECTORY")
     args = parser.parse_args()
     verify(args.path, args.signing_files)
+    if args.sideloadly:
+        sideloadly(args.path, args.sideloadly)
     if args.app_only:
         app_only(args.path, args.app_only)

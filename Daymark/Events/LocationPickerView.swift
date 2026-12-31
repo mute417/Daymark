@@ -15,6 +15,14 @@ private struct SearchPlace: Identifiable {
     let address: String
     let point: MapPoint
 
+    #if DEBUG
+    init(name: String, address: String, point: MapPoint) {
+        self.name = name
+        self.address = address
+        self.point = point
+    }
+    #endif
+
     init?(_ item: MKMapItem) {
         let coordinate: CLLocationCoordinate2D
         if #available(iOS 26.0, *) {
@@ -56,9 +64,9 @@ struct LocationPickerView: View {
         _name = State(initialValue: place.name)
         let display = place.address ?? place.name
         _address = State(initialValue: display)
-        _query = State(initialValue: display)
+        _query = State(initialValue: place.point == nil ? display : "")
         _enteringQuery = State(initialValue: place.point == nil && !display.isEmpty)
-        if place.point != nil && place.address == nil { _lookupID = State(initialValue: UUID()) }
+        if place.point != nil && (place.address == nil || display == place.point?.coordinates) { _lookupID = State(initialValue: UUID()) }
     }
 
     var body: some View {
@@ -82,7 +90,7 @@ struct LocationPickerView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Use Pin") {
                         guard let pin else { return }
-                        select(EventPlace(name: name, point: pin, address: address))
+                        select(EventPlace(name: name, point: pin, address: address == pin.coordinates ? nil : address))
                         dismiss()
                     }
                     .disabled(pin == nil || enteringQuery)
@@ -103,24 +111,36 @@ struct LocationPickerView: View {
     private var searchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search for a place or address", text: Binding(
-                get: { query },
-                set: { input in
+            if enteringQuery || pin == nil {
+                TextField("Search for a place or address", text: $query)
+                    .focused($focus, equals: .search)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .onSubmit { focus = nil }
+                    .onChange(of: query) { _, text in
+                        if !text.isEmpty && pin == nil { enteringQuery = true }
+                    }
+                    .accessibilityLabel("Search for a place or address")
+                    .accessibilityIdentifier("map.search")
+            } else {
+                Button {
                     lookupID = nil
-                    locator.cancel()
+                    query = ""
                     enteringQuery = true
-                    query = input
+                    Task { @MainActor in focus = .search }
+                } label: {
+                    Text(address)
+                        .foregroundStyle(.primary).multilineTextAlignment(.leading)
+                        .lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-            ), axis: .vertical)
-                .lineLimit(1...4)
-                .focused($focus, equals: .search)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .onSubmit { focus = nil }
-                .accessibilityLabel("Full address or place")
-                .accessibilityIdentifier("map.search")
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("map.address")
+                .accessibilityHint("Search for a different address")
+            }
             if searching { ProgressView().controlSize(.small) }
-            if !query.isEmpty {
+            if enteringQuery && !query.isEmpty {
                 Button {
                     lookupID = nil
                     enteringQuery = true
@@ -137,7 +157,7 @@ struct LocationPickerView: View {
                 Button("Undo") { clearSearch() }.font(.subheadline)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 12).padding(.vertical, 3)
         .frame(minHeight: 44)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -154,7 +174,7 @@ struct LocationPickerView: View {
             .mapControls { MapCompass(); MapScaleView() }
             .onMapCameraChange { viewport = $0.region }
             .onTapGesture { position in
-                guard let coordinate = proxy.convert(position, from: .local), let point = MapPoint(coordinate) else { return }
+                guard results.isEmpty, let coordinate = proxy.convert(position, from: .local), let point = MapPoint(coordinate) else { return }
                 dropPin(point, recenter: false)
             }
             .accessibilityIdentifier("map.canvas")
@@ -180,15 +200,7 @@ struct LocationPickerView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(results) { result in
                             Button {
-                                clearSearch()
-                                lookupID = nil
-                                locator.cancel()
-                                pin = result.point
-                                name = result.name
-                                address = result.address.isEmpty ? result.name : result.address
-                                query = address
-                                if result.address.isEmpty { lookupID = UUID() }
-                                camera = .region(result.point.neighborhood)
+                                choose(result)
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "mappin.circle.fill").foregroundStyle(.red).font(.title2)
@@ -205,6 +217,7 @@ struct LocationPickerView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("map.result")
                             Divider()
                         }
                     }
@@ -269,10 +282,24 @@ struct LocationPickerView: View {
         .frame(maxWidth: 640)
     }
 
+    private func choose(_ place: SearchPlace) {
+        // Remove the search field before changing the camera. Resigning a
+        // text field can emit a final edit that used to disable Use Pin.
+        lookupID = nil
+        locator.cancel()
+        pin = place.point
+        name = place.name
+        address = place.address.isEmpty ? place.name : place.address
+        clearSearch()
+        camera = .region(place.point.neighborhood)
+        if place.address.isEmpty { lookupID = UUID() }
+    }
+
     private func clearSearch() {
         focus = nil
         enteringQuery = false
-        query = address
+        query = ""
+        searching = false
         results = []
         message = nil
     }
@@ -283,7 +310,6 @@ struct LocationPickerView: View {
         pin = point
         name = ""
         address = point.coordinates
-        query = address
         lookupID = UUID()
         if recenter { camera = .region(point.neighborhood) }
     }
@@ -297,15 +323,24 @@ struct LocationPickerView: View {
         defer { if !Task.isCancelled { searching = false } }
         do {
             try await Task.sleep(for: .milliseconds(375))
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-daymarkUITest"),
+               input.lowercased() == "uenopark",
+               let point = MapPoint(latitude: 35.7148, longitude: 139.774) {
+                results = [SearchPlace(name: "Ueno Park", address: "Uenokoen, Taito City, Tokyo, Japan", point: point)]
+                return
+            }
+            #endif
             let request = MKLocalSearch.Request()
             request.naturalLanguageQuery = input
             if let viewport, viewport.span.longitudeDelta < 100 { request.region = viewport }
             let response = try await MKLocalSearch(request: request).start()
             try Task.checkCancellation()
-            results = response.mapItems.prefix(10).compactMap(SearchPlace.init)
+            guard enteringQuery else { return }
+            results = response.mapItems.prefix(10).compactMap { SearchPlace($0) }
             if results.isEmpty { message = "No places found. Try a different search or drop a pin." }
         } catch {
-            if !Task.isCancelled { message = "Couldn’t find a place. Try another search or tap the map." }
+            if !Task.isCancelled && enteringQuery { message = "Couldn’t find a place. Try another search or tap the map." }
         }
     }
 
@@ -333,7 +368,6 @@ struct LocationPickerView: View {
         if name.isEmpty && focus != .label { name = label ?? "" }
         if let value = full ?? label, !value.isEmpty, !enteringQuery {
             address = value
-            query = value
         }
         lookupID = nil
     }

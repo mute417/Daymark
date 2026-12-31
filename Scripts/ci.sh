@@ -33,7 +33,7 @@ if [[ "$mode" != test ]]; then
     mkdir "$stage/Payload"
     ditto "$app" "$stage/Payload/Daymark.app"
     ditto -c -k --norsrc --keepParent "$stage/Payload" "$out/Daymark-unsigned.ipa"
-    python3 Scripts/verify_ipa.py "$out/Daymark-unsigned.ipa" --app-only "$out/Daymark-app-only-unsigned.ipa" --signing-files "$out/signing"
+    python3 Scripts/verify_ipa.py "$out/Daymark-unsigned.ipa" --app-only "$out/Daymark-app-only-unsigned.ipa" --signing-files "$out/signing" --sideloadly "$out/Daymark-Sideloadly.ipa"
     echo "Packaged $out/Daymark-unsigned.ipa"
 fi
 if [[ "$mode" == build ]]; then exit 0; fi

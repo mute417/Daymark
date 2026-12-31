@@ -28,11 +28,11 @@ struct DaymarkWidget: Widget {
     }
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Daymark", provider: DaymarkProvider()) { entry in
+        AppIntentConfiguration(kind: "Daymark", intent: DaymarkConfiguration.self, provider: DaymarkProvider()) { entry in
             CountdownWidgetView(entry: entry)
         }
-        .configurationDisplayName("Next countdown")
-        .description("Follow your soonest public countdown and see what comes next.")
+        .configurationDisplayName("Daymark Countdown")
+        .description("Follow your next countdown or paste one from Daymark Settings into Edit Widget.")
         .supportedFamilies(Self.families)
     }
 }

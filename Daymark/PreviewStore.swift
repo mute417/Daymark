@@ -52,6 +52,7 @@ enum PreviewStore {
         weekend.location = "Seaside"
         weekend.createdAt = days(-9)
         context.insert(weekend)
+        context.insert(CountdownEvent(title: "Winter concert", targetDate: days(-3)))
         try context.save()
         return store
     }

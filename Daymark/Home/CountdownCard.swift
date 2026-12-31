@@ -1,19 +1,19 @@
 import SwiftUI
 
 enum CardFormat {
-    case bar, hero, tile
-    var radius: CGFloat { self == .hero ? 24 : 20 }
+    case bar, banner, tile
+    var radius: CGFloat { self == .banner ? 24 : 20 }
     var minHeight: CGFloat {
         switch self {
         case .bar: 108
-        case .hero: 186
+        case .banner: 186
         case .tile: 148
         }
     }
 }
 
 enum EventAction {
-    case open, edit, pin, archive, directions
+    case open, edit, pin, directions
 }
 
 struct CountdownCard: View {
@@ -33,13 +33,9 @@ struct CountdownCard: View {
                 if event.sharedOwner == nil {
                     Button("Edit", systemImage: "pencil") { action(.edit) }
                 }
-                if !event.isArchived {
-                    Button(event.isPinned ? "Unpin" : "Pin as Hero",
+                if !event.isMemory(at: now) {
+                    Button(event.isPinned ? "Unpin" : "Pin as Banner",
                            systemImage: event.isPinned ? "pin.slash" : "pin") { action(.pin) }
-                }
-                Button(event.isArchived ? "Restore" : "Archive",
-                       systemImage: event.isArchived ? "arrow.uturn.backward" : "archivebox") {
-                    action(.archive)
                 }
             }
             .privacySensitive(event.isPrivate)
@@ -60,7 +56,7 @@ struct CountdownCard: View {
                         number(reading, size: 32, alignment: .trailing)
                             .layoutPriority(1)
                     }
-                case .hero:
+                case .banner:
                     Spacer(minLength: 2)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         digits(reading, size: 46)

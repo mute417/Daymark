@@ -54,6 +54,7 @@ final class OpenRequests: ObservableObject {
     static let shared = OpenRequests()
     @Published var eventID: UUID?
     @Published var importID: UUID?
+    @Published var notesBatch: NotesBatch?
     @Published var invitation: CKShare.Metadata?
 }
 

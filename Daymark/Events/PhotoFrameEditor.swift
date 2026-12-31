@@ -39,7 +39,7 @@ struct PhotoFrameEditor: View {
                 VStack(spacing: compact ? 6 : 18) {
                     Picker("Preview", selection: $aspect) {
                         Text("Bar").tag(CGFloat(2.35))
-                        Text("Hero").tag(CGFloat(1.75))
+                        Text("Banner").tag(CGFloat(1.75))
                         Text("Tile").tag(CGFloat(1))
                     }
                     .pickerStyle(.segmented)

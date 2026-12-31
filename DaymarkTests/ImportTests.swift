@@ -101,7 +101,7 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(copy.memories.first?.videoData, Data([3, 5, 7]))
         XCTAssertEqual(copy.memories.first?.videoExtension, "mp4")
         XCTAssertEqual(copy.memories.first?.videoPoster, Data([9, 9]))
-        XCTAssertEqual(MemoryMedia.all(for: copy).count, 3)
+        XCTAssertEqual(MemoryMedia.all(for: copy).count, 2)
         XCTAssertEqual(MemoryMedia.fileExtension("../../invalid"), "mov")
         XCTAssertEqual(copy.place, trip.place)
         XCTAssertEqual(copy.reminderOffsets, [0, 1, 7])

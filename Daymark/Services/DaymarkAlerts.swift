@@ -22,8 +22,8 @@ struct DaymarkReminder {
             content.body = "You have a private countdown reminder."
         } else {
             switch offset {
-            case 0: content.body = "Your countdown is here!"
-            case 1: content.body = "Tomorrow is the day."
+            case 0: content.body = "Scheduled for today."
+            case 1: content.body = "Scheduled for tomorrow."
             default: content.body = "\(offset) days to go."
             }
         }
@@ -45,23 +45,26 @@ struct DaymarkReminder {
         guard limit > 0 else { return [] }
         var plan: [DaymarkReminder] = []
         var seen: Set<String> = []
-        for event in events where event.notificationsEnabled && !event.isArchived {
+        for event in events where event.notificationsEnabled && !event.isMemory(at: now) {
             let offsets = Set(event.reminderOffsets).intersection([0, 1, 3, 7, 30]).sorted(by: >)
             guard let longest = offsets.first else { continue }
             let calendar = event.eventCalendar
-            var target = event.occurrence(at: now)
+            // Start from today's first instant so an exact event with a later
+            // reminder on the same day still sends that reminder.
+            var target = event.occurrence(at: calendar.startOfDay(for: now))
+            let minute = event.reminderTime
             while true {
-                let localTime = event.allDay
-                    ? calendar.date(bySettingHour: 9, minute: 0, second: 0, of: target)
-                    : target
-                guard let base = localTime,
-                      let earliest = calendar.date(byAdding: .day, value: -longest, to: base) else { break }
+                guard let earliestDay = calendar.date(byAdding: .day, value: -longest, to: target),
+                      let earliest = calendar.date(bySettingHour: minute / 60, minute: minute % 60,
+                                                   second: 0, of: earliestDay) else { break }
                 // A later recurrence may have a longer lead time. Stop only
                 // when even its earliest possible alert falls outside the plan.
                 if plan.count == limit && earliest > plan[limit - 1].fireDate { break }
 
                 for offset in offsets {
-                    guard let date = calendar.date(byAdding: .day, value: -offset, to: base) else { continue }
+                    guard let day = calendar.date(byAdding: .day, value: -offset, to: target),
+                          let date = calendar.date(bySettingHour: minute / 60, minute: minute % 60,
+                                                   second: 0, of: day) else { continue }
                     let fire = Date(timeIntervalSince1970: floor(date.timeIntervalSince1970))
                     guard fire > now else { continue }
                     let reminder = DaymarkReminder(
@@ -69,7 +72,7 @@ struct DaymarkReminder {
                         publicTitle: (hideTitles || event.isPrivate) ? nil : event.title,
                         timeSensitive: event.timeSensitive
                     )
-                    // Weekly "at time" and "7 days before" can coincide.
+                    // Weekly "on the day" and "7 days before" can coincide.
                     if seen.insert(reminder.identifier).inserted { plan.append(reminder) }
                 }
                 plan.sort {

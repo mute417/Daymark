@@ -15,7 +15,7 @@ struct CountdownMonth {
     let weekdaySymbols: [String]
     let byDay: [Int: [Occurrence]]
 
-    init(containing selection: Date, calendar: Calendar, events: [CountdownEvent]) {
+    init(containing selection: Date, calendar: Calendar, events: [CountdownEvent], now: Date = .now) {
         start = calendar.dateInterval(of: .month, for: selection)?.start ?? selection
         leadingSpaces = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
         dayCount = calendar.range(of: .day, in: .month, for: start)?.count ?? 31
@@ -25,7 +25,7 @@ struct CountdownMonth {
 
         var result: [Int: [Occurrence]] = [:]
         let parts = calendar.dateComponents([.era, .year, .month, .day], from: start)
-        for event in events where !event.isArchived {
+        for event in events where !event.isMemory(at: now) {
             var clock = calendar
             clock.timeZone = event.eventCalendar.timeZone
             guard let first = clock.date(from: parts),

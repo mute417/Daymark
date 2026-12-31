@@ -1,4 +1,4 @@
-import SwiftData
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -51,7 +51,13 @@ struct DaymarkEntry: TimelineEntry {
     var message: String = "Add a public countdown in Daymark."
 }
 
-struct DaymarkProvider: TimelineProvider {
+struct DaymarkConfiguration: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Daymark Countdown"
+    static var description = IntentDescription("Paste a countdown copied in Daymark Settings. Leave blank for automatic updates when signed with an App Group.")
+    @Parameter(title: "Countdown") var copied: String?
+}
+
+struct DaymarkProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> DaymarkEntry {
         let now = Date()
         let event = CountdownEvent(title: "Autumn trip", targetDate: now.addingTimeInterval(42 * 86_400))
@@ -59,23 +65,40 @@ struct DaymarkProvider: TimelineProvider {
         return DaymarkEntry(date: now, items: [WidgetCountdown(event, at: now)])
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (DaymarkEntry) -> Void) {
-        if context.isPreview {
-            completion(placeholder(in: context))
-        } else {
-            completion(entries(start: Date(), limit: 1)[0])
-        }
+    func snapshot(for configuration: DaymarkConfiguration, in context: Context) async -> DaymarkEntry {
+        if context.isPreview { return placeholder(in: context) }
+        return entries(start: Date(), limit: 1, copied: configuration.copied)[0]
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<DaymarkEntry>) -> Void) {
+    func timeline(for configuration: DaymarkConfiguration, in context: Context) async -> Timeline<DaymarkEntry> {
         let start = Date()
-        let timeline = entries(start: start, limit: 16)
-        completion(Timeline(entries: timeline, policy: .after(start.addingTimeInterval(6 * 3600))))
+        let timeline = entries(start: start, limit: 16, copied: configuration.copied)
+        return Timeline(entries: timeline, policy: .after(start.addingTimeInterval(6 * 3600)))
     }
 
-    private func entries(start: Date, limit: Int) -> [DaymarkEntry] {
+    private func entries(start: Date, limit: Int, copied: String?) -> [DaymarkEntry] {
+        if let input = copied?.trimmingCharacters(in: .whitespacesAndNewlines), !input.isEmpty {
+            guard let event = WidgetSelection.event(from: input) else {
+                return [DaymarkEntry(date: start, items: [], message: "Paste a countdown from Daymark Settings into Edit Widget.")]
+            }
+            var date = start
+            var items: [DaymarkEntry] = []
+            repeat {
+                items.append(DaymarkEntry(date: date, items: [WidgetCountdown(event, at: date, manual: true)]))
+                guard let midnight = event.eventCalendar.dateInterval(of: .day, for: date)?.end else { break }
+                let target = event.occurrence(at: date)
+                var next = midnight
+                if !event.allDay && target > date {
+                    let timer = target.addingTimeInterval(-86_400)
+                    next = min(midnight, timer > date ? timer : target.addingTimeInterval(1))
+                }
+                guard next > date else { break }
+                date = next
+            } while items.count < min(limit, 5)
+            return items
+        }
         guard let url = WidgetFeed.url else {
-            return [DaymarkEntry(date: start, items: [], message: "Add a Custom Countdown widget to choose a date without an App Group.")]
+            return [DaymarkEntry(date: start, items: [], message: "Copy a countdown in Daymark Settings, then paste it in Edit Widget.")]
         }
         do {
             let feed = try WidgetFeed.read(from: url)

@@ -31,7 +31,6 @@ enum MemoryMedia: Identifiable, Sendable {
 
     static func all(for event: CountdownEvent) -> [Self] {
         var items: [Self] = []
-        if let cover = event.photoData { items.append(.photo(cover)) }
         for memory in event.memories {
             items.append(contentsOf: attachments(photo: memory.photoData, video: memory.videoData,
                                                 fileType: memory.videoExtension))

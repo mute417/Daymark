@@ -3,10 +3,22 @@ import XCTest
 final class DaymarkUITests: XCTestCase {
     @MainActor
     private func scrollEditor(_ app: XCUIApplication, to element: XCUIElement) {
+        let save = app.buttons["editor.save"].firstMatch
         for _ in 0..<6 {
-            if element.exists && element.isHittable { return }
+            let limit = save.exists ? save.frame.minY - 12 : app.frame.maxY - 115
+            if element.exists && element.isHittable && element.frame.midY < limit { return }
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.64))
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.39))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+    }
+
+    @MainActor
+    private func scrollDetail(_ app: XCUIApplication, to element: XCUIElement) {
+        for _ in 0..<5 {
+            if element.exists && element.isHittable && element.frame.midY < app.frame.height - 110 { return }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.74))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.46))
             start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
         }
     }
@@ -68,12 +80,7 @@ final class DaymarkUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(edit.waitForExistence(timeout: 12))
         let memory = app.buttons["memory.add"].firstMatch
-        for _ in 0..<5 {
-            if memory.exists && memory.isHittable && memory.frame.midY < app.frame.height * 0.85 { break }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.78))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.43))
-            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
-        }
+        scrollDetail(app, to: memory)
         XCTAssertTrue(memory.isHittable)
         memory.tap()
         XCTAssertTrue(app.buttons["memory.photo"].firstMatch.waitForExistence(timeout: 12))
@@ -105,9 +112,9 @@ final class DaymarkUITests: XCTestCase {
         let coordinate = app.staticTexts["map.coordinates"].firstMatch
         XCTAssertTrue(coordinate.waitForExistence(timeout: 18))
         let original = coordinate.label
-        let address = app.descendants(matching: .any).matching(identifier: "map.search").firstMatch
+        let address = app.buttons["map.address"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 10))
-        XCTAssertTrue(String(describing: address.value).contains("Tokyo"))
+        XCTAssertTrue(address.label.contains("Tokyo"))
         // Tapping a new pin does not depend on network or GPS authorization.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.43)).tap()
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", original), object: coordinate)
@@ -116,16 +123,36 @@ final class DaymarkUITests: XCTestCase {
         mapShot.name = "12 Choose location"
         mapShot.lifetime = .keepAlways
         add(mapShot)
-        app.buttons["map.save"].firstMatch.tap()
+        address.tap()
+        let field = app.textFields["map.search"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText("uenopark")
+        let result = app.buttons["map.result"].firstMatch
+        if !result.waitForExistence(timeout: 6) {
+            if app.buttons["Clear search"].firstMatch.exists { app.buttons["Clear search"].firstMatch.tap() }
+            field.tap()
+            field.typeText("uenopark")
+        }
+        XCTAssertTrue(result.waitForExistence(timeout: 12))
+        result.tap()
+        let use = app.buttons["map.save"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+        XCTAssertTrue(address.label.contains("Taito"))
+        XCTAssertTrue(use.isEnabled)
+        use.tap()
         let save = app.buttons["editor.save"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 12))
         save.tap()
-        let directions = app.buttons["detail.directions"].firstMatch
+        let directions = app.buttons["map.directions"].firstMatch
         XCTAssertTrue(directions.waitForExistence(timeout: 18))
+        scrollDetail(app, to: directions)
+        XCTAssertTrue(app.buttons["map.view"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Ueno Park"].firstMatch.exists)
         directions.tap()
         for provider in ["Apple Maps", "Google Maps", "Waze"] {
-            XCTAssertTrue(app.buttons["View in \(provider)"].firstMatch.waitForExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["Directions in \(provider)"].firstMatch.exists)
+            XCTAssertTrue(app.buttons["Directions in \(provider)"].firstMatch.waitForExistence(timeout: 10))
+            XCTAssertFalse(app.buttons["View in \(provider)"].firstMatch.exists)
         }
         let options = XCTAttachment(screenshot: app.screenshot())
         options.name = "13 Map and directions options"
@@ -148,6 +175,11 @@ final class DaymarkUITests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["timeline.event"].firstMatch.waitForExistence(timeout: 15))
         capture("08 Dark bar")
+        app.segmentedControls.buttons["Memories"].firstMatch.tap()
+        let prior = app.buttons.matching(NSPredicate(format: "identifier == 'timeline.event' AND label BEGINSWITH 'Winter concert'")).firstMatch
+        XCTAssertTrue(prior.waitForExistence(timeout: 15))
+        capture("07 Memories")
+        app.segmentedControls.buttons["Upcoming"].firstMatch.tap()
         app.buttons["timeline.layout"].firstMatch.tap()
         let collage = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Collage'")).firstMatch
         if !collage.waitForExistence(timeout: 2), app.buttons["Layout"].exists { app.buttons["Layout"].tap() }
@@ -177,7 +209,7 @@ final class DaymarkUITests: XCTestCase {
     }
 
     @MainActor
-    func testCreateChangeLayoutAndArchive() {
+    func testCreateChangeLayoutAndConfirmDelete() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-daymarkUITest"]
@@ -268,23 +300,15 @@ final class DaymarkUITests: XCTestCase {
         let heading = app.staticTexts["detail.title"].firstMatch
         require(heading)
         XCTAssertTrue(heading.label.localizedCaseInsensitiveContains(trip))
-        let archive = app.buttons["detail.archive"].firstMatch
-        require(archive)
+        let edit = app.buttons["detail.edit"].firstMatch
+        require(edit)
+        XCTAssertFalse(app.buttons["detail.delete"].exists)
+        XCTAssertFalse(app.buttons["Celebrate"].exists)
+        XCTAssertFalse(app.buttons["Archive"].exists)
+        XCTAssertFalse(app.staticTexts["CarPlay Preview"].exists)
         capture("06 Event detail")
-        archive.tap()
-
-        // The same assertions work on a compact stack and with the iPad sidebar visible.
-        require(card("Product Launch"))
-        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card(trip))
-        wait(for: [removed], timeout: 10)
-        let memories = app.segmentedControls.buttons["Memories"].firstMatch
-        require(memories)
-        memories.tap()
-        require(card(trip))
-        capture("07 Memories")
-        card(trip).tap()
-        require(app.buttons["detail.restore"].firstMatch)
-        let trash = app.buttons["detail.delete"].firstMatch
+        edit.tap()
+        let trash = app.buttons["editor.delete"].firstMatch
         require(trash)
         trash.tap()
         let cancel = app.alerts.buttons["Cancel"].firstMatch
@@ -293,9 +317,12 @@ final class DaymarkUITests: XCTestCase {
         cancel.tap()
         require(trash)
         trash.tap()
-        let confirm = app.alerts.buttons.matching(NSPredicate(format: "identifier == 'detail.confirmDelete' OR label == 'Delete Countdown'")).firstMatch
+        let confirm = app.alerts.buttons.matching(NSPredicate(format: "identifier == 'editor.confirmDelete' OR label == 'Delete Countdown'")).firstMatch
         require(confirm)
         confirm.tap()
+        require(card("Product Launch"))
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card(trip))
+        wait(for: [removed], timeout: 15)
         require(app.buttons["dock.settings"].firstMatch)
         app.buttons["dock.settings"].firstMatch.tap()
         require(app.navigationBars["Settings"].firstMatch)

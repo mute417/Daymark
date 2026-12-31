@@ -43,7 +43,7 @@ struct WidgetFeed: Codable {
 
     init(_ events: [CountdownEvent], enabled: Bool) {
         self.enabled = enabled
-        items = enabled ? events.filter { !$0.isPrivate && !$0.isArchived }.map(Item.init) : []
+        items = enabled ? events.filter { !$0.isPrivate && !$0.isMemory(at: .now) }.map(Item.init) : []
     }
 
     static var url: URL? { DaymarkGroup.shared.url?.appendingPathComponent("Daymark-widget-v1.json") }
